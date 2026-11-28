@@ -31,6 +31,13 @@
         const start = events.length ? Date.parse(events[0].timestamp) : 0;
         const seconds = (event) => (Date.parse(event.timestamp) - start) / 1000;
         let finished = false;
+        // A call is named `id` by some harnesses and `call_id` by others (pi,
+        // Droid, Hermes); Hermes' real records name neither side, only the tool.
+        const callId = (data) => data.id ?? data.call_id;
+        // Steps that a tool result may still arrive for, oldest first.
+        const awaiting = [];
+        const expect = (step, data) => { step.tool = data.name || data.tool || ''; awaiting.push(step); return step; };
+        const settled = (step) => { const at = awaiting.indexOf(step); if (at >= 0) awaiting.splice(at, 1); };
         events.forEach(event => {
             const data = event.data || {};
             const t = seconds(event);
@@ -96,7 +103,7 @@
                 add({kind: 'message', title: data.role === 'user' ? 'User' : 'Assistant', summary: excerpt(data.text, 280), detail: String(data.text || '').length > 280 ? data.text : '', parent: data.parent_id});
                 break;
             case 'command': {
-                const id = data.id;
+                const id = callId(data);
                 const existing = id && items.get('cmd:' + id);
                 if (existing) {
                     existing.end = t;
@@ -106,6 +113,8 @@
                 } else {
                     const step = add({kind: 'command', title: 'Command', summary: '$ ' + excerpt(String(data.command || '').replace(/^\/bin\/\w+ -lc /, ''), 180), detail: '$ ' + data.command + (data.aggregated_output ? '\n\n' + data.aggregated_output : ''), exit: data.exit_code, running: data.status === 'in_progress'});
                     if (id) items.set('cmd:' + id, step);
+                    // Named like a tool (pi's bash, Hermes' terminal): its output comes as a tool result.
+                    if (data.name) expect(step, data);
                 }
                 break;
             }
@@ -113,12 +122,13 @@
                 const query = data.query || (data.action && data.action.query);
                 const input = data.input ?? data.arguments ?? data.args ?? (query ? {query} : (data.type === 'web_search' ? 'query not shared by the harness' : undefined));
                 const done = data.status && data.status !== 'in_progress' && data.status !== 'started';
-                const existing = data.id && items.get('tool:' + data.id);
+                const toolId = callId(data);
+                const existing = toolId && items.get('tool:' + toolId);
                 if (existing) {
                     if (data.harness_run_id) { existing.runId = data.harness_run_id; existing.harness = data.harness; }
                     // The same item reported again as it progresses (Codex).
                     if (input && Object.keys(input).length) { existing.summary = excerpt(typeof input === 'string' ? input : JSON.stringify(input), 160); existing.detail = pretty(input); }
-                    if (done) { existing.running = false; existing.end = t; existing.error = data.status === 'failed'; }
+                    if (done) { existing.running = false; existing.end = t; existing.error = data.status === 'failed'; settled(existing); }
                     break;
                 }
                 const summary = input && (typeof input === 'string' || Object.keys(input).length) ? excerpt(typeof input === 'string' ? input : JSON.stringify(input), 160) : 'no arguments';
@@ -137,39 +147,57 @@
                     title: label,
                     summary: data.subagent ? (prompt ? excerpt(String(prompt).replace(/\s+/g, ' '), 200) : '') : summary,
                     detail: input && !(data.subagent && !prompt) ? pretty(input) : '',
-                    running: !done, toolId: data.id, parent: data.parent_id,
+                    running: !done, toolId, parent: data.parent_id,
                     runId: data.harness_run_id, harness: data.harness,
                 });
-                if (data.id) items.set('tool:' + data.id, step);
+                if (toolId) items.set('tool:' + toolId, step);
+                if (!done) expect(step, data);
                 break;
             }
             case 'tool_result': {
                 const blocks = ((data.message || {}).content) || [data];
-                blocks.filter(block => block && (block.tool_use_id || block.id)).forEach(block => {
-                    const step = items.get('tool:' + (block.tool_use_id || block.id));
-                    const output = typeof block.content === 'string' ? block.content : pretty(block.content);
-                    if (step) {
-                        step.running = false;
+                blocks.filter(Boolean).forEach(block => {
+                    const id = block.tool_use_id ?? block.id ?? block.call_id;
+                    let step = id != null ? (items.get('tool:' + id) || items.get('cmd:' + id) || items.get('file:' + id)) : null;
+                    // No id on either side (Hermes): the result is for the
+                    // oldest call of that tool still waiting for one.
+                    if (!step && id == null && block.name) step = awaiting.find(waiting => waiting.tool === block.name);
+                    if (!step) return;
+                    settled(step);
+                    // The output is `content` from some harnesses and `text` from others.
+                    const raw = block.content ?? block.text;
+                    const output = raw == null || raw === '' ? '(no output)' : (typeof raw === 'string' ? raw : pretty(raw));
+                    if (step.kind === 'command' || step.kind === 'file') {
+                        // A shell command or an edit the harness reported as a tool call.
                         step.end = t;
-                        step.error = !!block.is_error;
-                        step.cache = block.cache || data.cache || null;
-                        step.detail = (step.detail ? 'Input\n' + step.detail + '\n\n' : '') + 'Result\n' + output;
-                        // Reaching outside the run's memory is refused, not broken:
-                        // say so here, since it is why the run found nothing.
-                        const refusal = /memory_out_of_scope:?\s*([^"\\\n]*)/.exec(output);
-                        if (refusal) {
-                            step.refused = true;
-                            step.error = false;
-                            step.summary = 'Refused: outside this run\u2019s memory. ' + refusal[1].trim();
-                        } else if (block.is_error) step.summary = excerpt(output, 200);
-                        else if (data.status === 'approval_required') step.summary = 'Waiting for approval';
+                        if (block.is_error) step.error = true;
+                        if (step.kind === 'command' ? !/\n\n/.test(step.detail || '') : block.is_error) step.detail = (step.detail || '') + '\n\n' + (step.kind === 'file' ? 'Result\n' : '') + output;
+                        return;
                     }
+                    step.running = false;
+                    step.unanswered = false;
+                    step.end = t;
+                    step.error = !!block.is_error;
+                    step.cache = block.cache || data.cache || null;
+                    step.detail = (step.detail ? 'Input\n' + step.detail + '\n\n' : '') + 'Result\n' + output;
+                    // Reaching outside the run's memory is refused, not broken:
+                    // say so here, since it is why the run found nothing.
+                    const refusal = /memory_out_of_scope:?\s*([^"\\\n]*)/.exec(output);
+                    if (refusal) {
+                        step.refused = true;
+                        step.error = false;
+                        step.summary = 'Refused: outside this run\u2019s memory. ' + refusal[1].trim();
+                    } else if (block.is_error) step.summary = excerpt(output, 200);
+                    else if (data.status === 'approval_required') step.summary = 'Waiting for approval';
                 });
                 break;
             }
             case 'file_change': {
                 const paths = (data.changes || []).map(change => change.path || change.file_path).filter(Boolean);
-                add({kind: 'file', title: 'File change', summary: paths.length ? paths.join(', ') : (data.path || 'files changed'), detail: pretty(data)});
+                const step = add({kind: 'file', title: 'File change', summary: paths.length ? paths.join(', ') : (data.path || 'files changed'), detail: pretty(data)});
+                const id = callId(data);
+                if (id) items.set('file:' + id, step);
+                if (data.name) expect(step, data);
                 break;
             }
             case 'usage': {
@@ -189,6 +217,9 @@
             case 'complete':
                 if (data.status) {
                     finished = true;
+                    // Nothing is still running once the run has ended: a call
+                    // whose result never came stops spinning and says so.
+                    steps.forEach(step => { if (step.running) { step.running = false; if (step.kind === 'tool') step.unanswered = true; } });
                     add({kind: 'complete', title: humanize(data.status), summary: [data.latency_ms != null ? fmtDuration(data.latency_ms) : '', data.cost_usd != null ? '$' + Number(data.cost_usd).toFixed(4) : '', data.error_code ? humanize(data.error_code) : ''].filter(Boolean).join(' · '), error: data.ok === false});
                 } else if (data.usage) {
                     const usage = data.usage;
@@ -242,7 +273,7 @@
             const cachedHit = step.cache && step.cache.status === 'hit';
             // saved_ms is how long the call took when its result was stored.
             const cacheNote = cachedHit ? 'from cache · the original call took ' + fmtDuration(Number(step.cache.saved_ms) || 0) : '';
-            const meta = [step.count > 1 ? step.count + ' updates' : '', step.exit != null ? 'exit ' + step.exit : '', step.children.length ? step.children.length + ' inside' : '', cacheNote, took].filter(Boolean).join(' · ');
+            const meta = [step.count > 1 ? step.count + ' updates' : '', step.exit != null ? 'exit ' + step.exit : '', step.unanswered ? 'no result recorded' : '', step.children.length ? step.children.length + ' inside' : '', cacheNote, took].filter(Boolean).join(' · ');
             const detail = step.detail ? '<details data-step="' + esc(step.key) + '"' + (open.has(step.key) ? ' open' : '') + '><summary>Details</summary><pre>' + esc(step.detail) + '</pre></details>' : '';
             const inner = step.children.length ? '<ol class="hx-traj-list hx-traj-children">' + step.children.map(item).join('') + '</ol>' : '';
             // A harness delegate's own run, one click away.

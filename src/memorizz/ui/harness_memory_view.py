@@ -100,7 +100,10 @@ def _result_blocks(data: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
 def _result_text(block: Dict[str, Any]) -> str:
     value = block.get("content")
     if value is None:
-        value = block.get("output", block.get("result", block.get("value")))
+        # pi, Droid and Hermes carry a result's output as ``text``.
+        value = block.get(
+            "text", block.get("output", block.get("result", block.get("value")))
+        )
     if isinstance(value, list):
         return "\n".join(
             str(part.get("text") if isinstance(part, dict) else part) for part in value
@@ -138,7 +141,9 @@ def lookups(events: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
             match = MEMORIZZ_TOOL.search(name)
             if not match:
                 continue
-            key = str(data.get("id") or f"seq-{event.get('sequence')}")
+            key = str(
+                data.get("id") or data.get("call_id") or f"seq-{event.get('sequence')}"
+            )
             arguments = data.get("input", data.get("arguments", data.get("args")))
             if isinstance(arguments, str):
                 try:
@@ -171,7 +176,14 @@ def lookups(events: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
                     )
         elif event.get("type") == "tool_result":
             for block in _result_blocks(data):
-                call = calls.get(str(block.get("tool_use_id") or block.get("id") or ""))
+                call = calls.get(
+                    str(
+                        block.get("tool_use_id")
+                        or block.get("id")
+                        or block.get("call_id")
+                        or ""
+                    )
+                )
                 if call is not None:
                     _settle(call, _result_text(block), bool(block.get("is_error")))
     return order
