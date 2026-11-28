@@ -44,6 +44,17 @@ This page covers the stable, high-value Python surface. Import public types from
         - dismiss_persona_proposal
         - undo_persona_change
         - persona_learning_status
+        - with_proactive
+        - suggest
+        - suggestions
+        - accept_suggestion
+        - dismiss_suggestion
+        - snooze_suggestions
+        - on_suggestion
+        - proactive_status
+        - proactive_tick
+        - start_proactive
+        - stop_proactive
         - with_memory_routing
         - with_reranker
         - remember
@@ -226,6 +237,7 @@ authenticated runtime reads never adopt them automatically.
         - with_automations_enabled
         - with_default_timezone
         - with_self_aware
+        - with_proactive
         - with_entity_memory
         - with_tool_access
         - with_max_steps
@@ -234,6 +246,24 @@ authenticated runtime reads never adopt them automatically.
         - with_e2b_from_env
         - build
         - build_and_save
+      show_source: false
+      show_root_heading: true
+
+## Proactive agents
+
+`MemAgent(proactive=...)` and `with_proactive(...)` take `True`, a level name
+(`"low"`, `"medium"`, `"high"`, `"ultra"`), a dict of settings or a
+`ProactivePolicy`. `agent.suggest()` returns `Suggestion` objects. See the
+[proactive agents guide](../guides/proactive-agents.md) for the levels and
+what each lets a tool do.
+
+::: memorizz.proactive.ProactivePolicy
+    options:
+      show_source: false
+      show_root_heading: true
+
+::: memorizz.proactive.Suggestion
+    options:
       show_source: false
       show_root_heading: true
 

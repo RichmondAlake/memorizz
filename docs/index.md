@@ -95,6 +95,8 @@ trust boundaries.
   every change quoted and undoable.
 - Start [timers](guides/automations.md#timers) that count down live in the CLI
   and the chat.
+- Make an agent [proactive](guides/proactive-agents.md): it suggests a next
+  step, and at higher levels takes it, under each tool's approval rules.
 - Choose a [memory provider](memory-providers/filesystem.md) and follow the
   [multi-tenant contract](guides/multi-tenant.md).
 - Control token use with [context efficiency, semantic caching, and compaction](guides/context-efficiency.md).

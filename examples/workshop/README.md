@@ -23,6 +23,22 @@ Open [01_build_and_publish.ipynb](01_build_and_publish.ipynb) and run cells top 
 4. Call `agent.publish()` to stand your agent in the Simuground.
 5. Edit your instructions and call `agent.publish()` again to update your avatar in place.
 
+## Second notebook: a proactive agent
+
+[02_proactive_agent.ipynb](02_proactive_agent.ipynb) runs on your own machine
+and needs no workshop key. It needs MemoRizz `0.17.29` or later
+(`pip install -U "memorizz>=0.17.29"`) and your own `OPENAI_API_KEY`. In it you:
+
+1. Turn on `proactive=True` and read the next step your agent suggests.
+2. Accept a suggestion and watch the agent carry it out.
+3. Raise the level to `"medium"` and `"high"`: the agent runs a search by
+   itself, and a tool that changes something waits for your approval.
+4. Let the agent scan an inbox and a calendar, and see why a step that came
+   from an email is only suggested.
+5. Try the experimental prediction of a step from your habits.
+
+See the [proactive agents guide](../../docs/guides/proactive-agents.md).
+
 ## What travels and what stays behind
 
 | Travels to the Simuground | Stays on your machine |
