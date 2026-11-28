@@ -94,8 +94,24 @@ def _rows(provider, kind: MemoryType, memory_id: str) -> List[dict]:
     return [r for r in provider.list_all(kind) or [] if r.get("memory_id") == memory_id]
 
 
-def _snapshot(provider, memory_id: str) -> str:
-    """Everything a memory holds, to prove a turn left it alone."""
+def _settle(*agents: MemAgent) -> None:
+    """Let each agent's background writes land: after a turn it backfills
+    the embeddings of the rows it wrote and records what it recalled."""
+    from concurrent.futures import wait
+
+    for agent in agents:
+        with agent._embedding_backfill_lock:
+            pending = list(agent._embedding_backfill_futures)
+        wait(pending, timeout=30)
+        agent.wait_for_memory_upkeep(30)
+
+
+def _snapshot(provider, memory_id: str, *settled: MemAgent) -> str:
+    """Everything a memory holds, to prove a turn left it alone. The agents
+    named have finished their background writes first, so a late write by
+    the reader is caught and a late write by the owner is not mistaken for
+    one."""
+    _settle(*settled)
     kinds = (MemoryType.ENTITY_MEMORY, MemoryType.CONVERSATION_MEMORY)
     rows = [
         {k: v for k, v in row.items() if k not in ("embedding", "last_accessed")}
@@ -111,6 +127,7 @@ def team(provider):
     mara = _agent(provider, name="Mara", writes=True)
     _record(mara, TEAM, "Spring Sale 2027", end_date="12 March 2027")
     mara.run("The Spring Sale now ends on 12 March 2027.", memory_id=TEAM)
+    _settle(mara)
     return mara
 
 
@@ -151,8 +168,9 @@ def test_a_turn_reads_the_team_record_from_a_memory_of_its_own(provider, team):
     assert "cannot change them" in told
     # What was said there is recalled too, and says where it came from.
     assert f"from memory {TEAM}]" in told
-    # The turn was written to the desk only; the team's memory is untouched.
-    assert _snapshot(provider, TEAM) == before
+    # The turn was written to the desk only; the team's memory is untouched,
+    # also once the reader's background work is done.
+    assert _snapshot(provider, TEAM, sam) == before
     assert len(_rows(provider, MemoryType.CONVERSATION_MEMORY, DESK)) == 4
     assert not _rows(provider, MemoryType.ENTITY_MEMORY, DESK)
     # One call's reach is not the agent's.
