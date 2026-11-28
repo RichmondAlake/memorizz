@@ -44,6 +44,7 @@ This page covers the stable, high-value Python surface. Import public types from
         - dismiss_persona_proposal
         - undo_persona_change
         - persona_learning_status
+        - with_also_recall_from
         - with_proactive
         - suggest
         - suggestions
@@ -217,6 +218,7 @@ authenticated runtime reads never adopt them automatically.
         - with_tool_cache
         - with_embedding_provider
         - with_retrieval_policy
+        - with_also_recall_from
         - with_background_model
         - with_memory_consolidation
         - with_memory_routing

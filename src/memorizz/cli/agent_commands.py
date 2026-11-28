@@ -120,6 +120,15 @@ def _observability_change(
         ) from exc
 
 
+def _also_recall_from(agent: Any) -> List[str]:
+    """The other memories an agent, or its stored record, reads every turn."""
+    policy = getattr(agent, "retrieval_policy", None)
+    if hasattr(policy, "to_dict"):
+        policy = policy.to_dict()
+    names = (policy or {}).get("also_recall_from") if isinstance(policy, dict) else []
+    return [str(name) for name in names or []]
+
+
 def _agent_summary(agent: Any) -> Dict[str, Any]:
     application_mode = getattr(agent, "application_mode", None)
     if hasattr(application_mode, "value"):
@@ -185,6 +194,7 @@ def _agent_summary(agent: Any) -> Dict[str, Any]:
             or {}
         ),
         "memory_ids": list(getattr(agent, "memory_ids", None) or []),
+        "also_recall_from": _also_recall_from(agent),
         "llm_provider": (
             (getattr(agent, "llm_config", None) or {}).get("provider")
             if isinstance(getattr(agent, "llm_config", None), dict)
@@ -342,7 +352,16 @@ def create_agent(
     ),
     max_steps: int = typer.Option(20, "--max-steps", min=1, max=1000),
     memory_id: Optional[List[str]] = typer.Option(
-        None, "--memory-id", help="Attach a memory ID; repeat for multiple IDs."
+        None,
+        "--memory-id",
+        help="A memory the agent works in; the first is its default. A turn "
+        "runs in one memory. Repeat for more.",
+    ),
+    also_recall_from: Optional[List[str]] = typer.Option(
+        None,
+        "--also-recall-from",
+        help="Another memory every turn may also read (a team's shared "
+        "memory, say); never written to. Repeatable.",
     ),
     semantic_cache: bool = typer.Option(False, "--semantic-cache/--no-semantic-cache"),
     voice: Optional[bool] = typer.Option(
@@ -461,6 +480,10 @@ def create_agent(
         if memory_id:
             builder.with_memory_ids(
                 [value.strip() for value in memory_id if value.strip()]
+            )
+        if also_recall_from:
+            builder.with_also_recall_from(
+                [value.strip() for value in also_recall_from if value.strip()]
             )
         if resolved_llm:
             builder.with_llm_config(resolved_llm)
@@ -630,6 +653,12 @@ def update_agent(
         "--delegate",
         help="Replace the delegates with these saved agents; repeatable.",
     ),
+    also_recall_from: Optional[List[str]] = typer.Option(
+        None,
+        "--also-recall-from",
+        help="Replace the other memories every turn may also read; "
+        'repeatable, "" for none. They are never written to.',
+    ),
     add_delegate: Optional[List[str]] = typer.Option(
         None, "--add-delegate", help="Add a delegate; repeatable."
     ),
@@ -649,7 +678,7 @@ def update_agent(
     raw_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
 ):
     """Change a saved MemAgent's name, instruction, model, voice, observability,
-    harness or delegates.
+    harness, delegates or the other memories it reads.
 
     Options left out keep their current values.
     """
@@ -666,6 +695,17 @@ def update_agent(
             changes["name"] = name.strip()
         if instruction is not None:
             changes["instruction"] = instruction.strip()
+        if also_recall_from is not None:
+            policy = getattr(record, "retrieval_policy", None)
+            policy = dict(policy) if isinstance(policy, dict) else {}
+            names = list(
+                dict.fromkeys(v.strip() for v in also_recall_from if v.strip())
+            )
+            if names:
+                policy["also_recall_from"] = names
+            else:
+                policy.pop("also_recall_from", None)
+            changes["retrieval_policy"] = policy or None
         if max_steps is not None:
             changes["max_steps"] = max_steps
         if llm_provider or model:

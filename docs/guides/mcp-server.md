@@ -216,6 +216,13 @@ authentication is absent or expired, `memorizz_start_harness_run` returns
 `ok=false`, `status="failed"`, the durable failed run, and
 `error.code="authentication_required"`; no API-key value is returned.
 
+`memorizz_execute_agent` runs a turn in one memory, `memory_id`. Its
+`also_recall_from` argument (a list of memory IDs) names other memories the
+turn may also read, such as a team's shared memory: their conversations and
+entity records are recalled, marked with where they came from, and nothing is
+written to them. Left out, the agent's own setting applies. A server limited
+to chosen memories does not run agents, so this cannot reach past its scope.
+
 `memorizz_execute_agent` also returns a `tool_outcomes` array for the completed
 turn. Each item includes the tool name, terminal status, success flag, duration,
 and any content-free provider/fallback reason fields. MCP hosts can therefore

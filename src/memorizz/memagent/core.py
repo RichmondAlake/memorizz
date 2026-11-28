@@ -452,6 +452,29 @@ _MULTI_TENANT_MEMORY_REQUIRED = (
     "This agent serves several users: pass memory_id (and user_id) on every call."
 )
 
+#: ``memory_id`` given a list: a turn reads and writes exactly one memory.
+_ONE_MEMORY_ID = (
+    "memory_id takes one memory ID, the memory this turn reads and writes; it "
+    "was given a {kind}. To also read other memories, pass "
+    "also_recall_from=[...]: the turn still writes only to memory_id."
+)
+
+
+def _require_one_memory_id(memory_id: Any) -> None:
+    """Refuse a list of memories as ``memory_id``: ``str()`` of one would
+    quietly become a single memory named ``"['a', 'b']"``."""
+    if isinstance(memory_id, (list, tuple, set, frozenset, dict)):
+        raise TypeError(_ONE_MEMORY_ID.format(kind=type(memory_id).__name__))
+
+
+#: What a write to a record of another memory tells the model.
+_OTHER_MEMORY_READ_ONLY = (
+    "That record belongs to the memory '{memory}', which this conversation can "
+    "read and cannot change. Nothing was saved. Tell the user it has to be "
+    "changed in '{memory}'; do not try again. A separate note for this "
+    "conversation needs a name of its own."
+)
+
 #: What a memory write in a ``memory_capture=False`` turn tells the model.
 _NO_CAPTURE_REFUSAL = (
     "Nothing from this turn is saved to memory: its message was not written "
@@ -2561,7 +2584,16 @@ class MemAgent:
                         stamp = datetime.fromtimestamp(float(ts)).strftime(" %Y-%m-%d")
                     except Exception:
                         stamp = ""
-                lines.append(f"• [{source}{stamp}{identifier}] {item.get('text', '')}")
+                # A row of another memory this turn may read says which one.
+                came_from = (item.get("origin") or {}).get("memory_id")
+                elsewhere = (
+                    f"; from memory {came_from}"
+                    if came_from and came_from != str(self._current_memory_id or "")
+                    else ""
+                )
+                lines.append(
+                    f"• [{source}{stamp}{identifier}{elsewhere}] {item.get('text', '')}"
+                )
                 self._record_memory_chars(source, lines[-1])
             sections.append(
                 "Relevant memories retrieved for this turn (deduplicated; may "
@@ -2594,6 +2626,27 @@ class MemAgent:
                         if self.entity_policy.writes
                         else "\nYou read these records and cannot change them."
                     )
+                )
+                self._record_memory_chars("entity", sections[-1])
+
+        elsewhere_profiles = context.get("entity_memory_profiles_elsewhere") or []
+        if elsewhere_profiles and self.entity_memory_manager:
+            by_memory: Dict[str, List[Dict[str, Any]]] = {}
+            for profile in elsewhere_profiles:
+                by_memory.setdefault(str(profile.get("memory_id")), []).append(profile)
+            blocks = []
+            for other_memory, profiles in by_memory.items():
+                try:
+                    summary = self.entity_memory_manager.summarize_for_prompt(profiles)
+                except Exception:
+                    summary = ""
+                if summary:
+                    blocks.append(f"From memory {other_memory}:\n{summary}")
+            if blocks:
+                sections.append(
+                    "Entity memory facts from other memories this conversation "
+                    "may read (the current values there; you can read these "
+                    "records and cannot change them):\n" + "\n".join(blocks)
                 )
                 self._record_memory_chars("entity", sections[-1])
 
@@ -5452,6 +5505,7 @@ class MemAgent:
         register_memory: bool = True,
     ) -> Tuple[str, str]:
         """Resolve active memory/thread IDs and keep thread state isolated."""
+        _require_one_memory_id(memory_id)
         requested_memory_id = str(memory_id).strip() if memory_id else ""
 
         if requested_memory_id:
@@ -7285,13 +7339,26 @@ class MemAgent:
         trace_tags: Optional[Dict[str, str]] = None,
         memory_capture: Optional[bool] = None,
         raise_errors: Optional[bool] = None,
+        also_recall_from: Optional[Iterable[str]] = None,
     ) -> str:
         """
         Run the agent with the given query using the new manager architecture.
 
         Args:
             query: The user's query
-            memory_id: Optional memory ID to use (if not provided, uses stored or default)
+            memory_id: The one memory this turn reads and writes: a single ID,
+                never a list. Without it the turn stays in the memory the
+                agent last ran in, or its first ``memory_ids`` entry on a
+                first run. To read more than one memory, see
+                ``also_recall_from``.
+            also_recall_from: Other memories this turn may also read, such as
+                a team's shared memory while working in a private one:
+                their conversations and their entity records are recalled
+                beside this memory's, each marked with the memory it came
+                from. Nothing is ever written to them. Shorthand for
+                ``RetrievalPolicy(also_recall_from=[...])`` on this call;
+                ``[]`` reads no other memory this turn. A sealed or
+                thread-scoped policy, and a delegate's task, read none.
             thread_id: Optional thread ID to use (if not provided, reuses current or creates new)
             user_id: Optional end-user identifier for multi-tenant apps. When
                 provided, every memory unit written during this turn is tagged
@@ -7356,6 +7423,23 @@ class MemAgent:
         Returns:
             The agent's response
         """
+        _require_one_memory_id(memory_id)
+        if also_recall_from is not None:
+            return self.run(
+                query,
+                memory_id=memory_id,
+                thread_id=thread_id,
+                user_id=user_id,
+                context=context,
+                tool_context=tool_context,
+                observability_context=observability_context,
+                retrieval_policy=self._policy_also_recalling(
+                    retrieval_policy, also_recall_from
+                ),
+                trace_tags=trace_tags,
+                memory_capture=memory_capture,
+                raise_errors=raise_errors,
+            )
         if raise_errors is not None:
             token = _RAISE_ERRORS.set(bool(raise_errors))
             try:
@@ -8629,6 +8713,7 @@ class MemAgent:
         """
         from ..streaming import agent_event_stream
 
+        _require_one_memory_id(kwargs.get("memory_id"))
         if kwargs.get("trace_tags") is not None:
             # Invalid tags fail here, before a worker starts the turn.
             kwargs["trace_tags"] = normalize_trace_tags(kwargs["trace_tags"])
@@ -8661,6 +8746,7 @@ class MemAgent:
         retrieval_policy: Any = None,
         trace_tags: Optional[Dict[str, str]] = None,
         memory_capture: Optional[bool] = None,
+        also_recall_from: Optional[Iterable[str]] = None,
     ) -> Generator[str, None, None]:
         """
         Run the agent with streaming output, yielding text chunks as they arrive.
@@ -8696,6 +8782,8 @@ class MemAgent:
                 them here.
             memory_capture: ``False`` keeps this turn's message out of entity
                 capture and memory routing. See ``run()``.
+            also_recall_from: Other memories this stream may also read. See
+                ``run()``.
 
         Yields:
             str: Partial text chunks of the agent's response
@@ -8703,6 +8791,11 @@ class MemAgent:
         .. deprecated:: 0.13
             Use :meth:`run_stream_events`. This method will be removed in 0.14.
         """
+        _require_one_memory_id(memory_id)
+        if also_recall_from is not None:
+            retrieval_policy = self._policy_also_recalling(
+                retrieval_policy, also_recall_from
+            )
         trace_tags = normalize_trace_tags(trace_tags)
         if memory_capture is not None:
             previous_capture = self._memory_capture_override
@@ -11716,6 +11809,13 @@ class MemAgent:
                 )
             except Exception as e:
                 logger.warning(f"Failed to retrieve entity memory context: {e}")
+            try:
+                elsewhere = self._entity_profiles_elsewhere(query, user_id, policy)
+            except Exception as e:
+                logger.warning(f"Failed to read other memories' entity records: {e}")
+                elsewhere = []
+            if elsewhere:
+                context["entity_memory_profiles_elsewhere"] = elsewhere
 
         # Inject existing summary references so the agent knows what can be expanded
         if self.memory_manager:
@@ -11766,6 +11866,69 @@ class MemAgent:
             if memory_id != current
         ]
 
+    def _other_memory_owning(
+        self,
+        entity_id: Optional[str],
+        name: Optional[str],
+        own_memory: Optional[str],
+    ) -> Optional[str]:
+        """The other memory that holds this record (by id, else by name) when
+        the turn's own memory does not: a record the turn was shown and may
+        not change. Writing it here would leave a private copy that
+        disagrees with the shared one, with the user told it was updated."""
+        manager = self.entity_memory_manager
+        others = self._other_entity_memories()
+        selector = (
+            {"entity_id": entity_id} if entity_id else {"name": name} if name else None
+        )
+        if not selector or not others or not (manager and manager.is_enabled()):
+            return None
+        user_id = self._current_user_id
+
+        def holds(memory: Optional[str]) -> bool:
+            try:
+                found = manager.lookup_entities_with_diagnostics(
+                    memory_id=memory, user_id=user_id, **selector
+                )
+            except Exception:
+                return False
+            return bool(found.get("matches"))
+
+        if holds(own_memory):
+            return None
+        return next((memory for memory in others if holds(memory)), None)
+
+    def _other_entity_memories(self, policy: Any = None) -> List[str]:
+        """The other memories whose entity records this turn may read."""
+        policy = policy or self._active_retrieval_policy()
+        if getattr(policy, "entity_scope", "memory") != "memory":
+            return []  # disabled, or kept to the thread
+        return self._other_recall_memories(policy)
+
+    def _entity_profiles_elsewhere(
+        self, query: str, user_id: Optional[str], policy: Any, limit: int = 3
+    ) -> List[Dict[str, Any]]:
+        """Entity records that match ``query`` in the other memories this turn
+        may read, each marked with its memory. Read only: nothing here is
+        ever written back."""
+        manager = self.entity_memory_manager
+        memories = self._other_entity_memories(policy)
+        if not memories or not query or not (manager and manager.is_enabled()):
+            return []
+        found: List[Dict[str, Any]] = []
+        for other_memory in memories:
+            result = self._timed_memory_read(
+                "entity",
+                manager.build_context_with_diagnostics,
+                query=query,
+                memory_id=other_memory,
+                limit=limit,
+                user_id=user_id,
+            )
+            for profile in (result or {}).get("profiles") or []:
+                found.append({**profile, "memory_id": other_memory, "read_only": True})
+        return found[: max(limit, 1) * 4]
+
     def _other_conversations_digest(
         self, memory_ids: List[str], *, user_id: Optional[str] = None, limit: int = 8
     ) -> List[Dict[str, Any]]:
@@ -11800,6 +11963,11 @@ class MemAgent:
                     continue
                 owner = row.get("user_id")
                 if user_id and owner and str(owner) != str(user_id):
+                    continue
+                # A shared memory also holds colleagues' conversations: those
+                # are recalled by likeness, and are not this agent's own.
+                speaker = row.get("agent_id")
+                if speaker and str(speaker) != str(self.agent_id):
                     continue
                 role = str(row.get("role") or "").lower()
                 text = text_of(row)
@@ -12502,7 +12670,11 @@ class MemAgent:
             query: str = None,
             limit: int = 5,
         ) -> Dict[str, Any]:
-            """Search structured entity memory by id, name, or semantic query."""
+            """Search structured entity memory by id, name, or semantic query.
+
+            Records of other memories this conversation may read come back
+            apart, under matches_in_other_memories: they can be read and
+            cannot be changed from here."""
             resolved_memory_id = self._entity_memory_id(
                 self._current_memory_id or self._default_memory_id()
             )
@@ -12523,6 +12695,28 @@ class MemAgent:
                 (result.get("retrieval") or {}).get("degraded"),
                 (result.get("retrieval") or {}).get("degraded_reason"),
             )
+            # Other memories this turn may read: their records are returned
+            # apart from this memory's, named, and marked read-only.
+            elsewhere = []
+            for other_memory in self._other_entity_memories():
+                try:
+                    other = self.entity_memory_manager.lookup_entities_with_diagnostics(
+                        entity_id=entity_id,
+                        name=name,
+                        query=query,
+                        limit=limit,
+                        memory_id=other_memory,
+                        user_id=self._current_user_id,
+                    )
+                except Exception as exc:
+                    logger.debug("entity lookup in %s failed: %s", other_memory, exc)
+                    continue
+                elsewhere.extend(
+                    {**match, "memory_id": other_memory, "read_only": True}
+                    for match in other.get("matches") or []
+                )
+            if elsewhere:
+                result = {**result, "matches_in_other_memories": elsewhere}
             return result
 
         def _normalize_attributes(attrs):
@@ -12656,6 +12850,11 @@ class MemAgent:
                 from .entity_policy import READ_ONLY_REFUSAL
 
                 raise ValueError(READ_ONLY_REFUSAL)
+            owner_memory = self._other_memory_owning(
+                entity_id, name, resolved_memory_id
+            )
+            if owner_memory:
+                raise ValueError(_OTHER_MEMORY_READ_ONLY.format(memory=owner_memory))
             normalized_attributes = _normalize_attributes(attributes)
             normalized_metadata = _normalize_json_field(metadata, dict)
             identity_key = None
@@ -16447,6 +16646,11 @@ class MemAgent:
             "entity_memory": bool(self._entity_memory_enabled),
             "memory_tools": memory_tools,
             "retrieval_policy": self.retrieval_policy.to_dict(),
+            # Other memories every turn may read, and whether the policy
+            # lets it: a sealed or thread-scoped one reads none.
+            "also_recall_from": list(self.retrieval_policy.also_recall_from),
+            "also_recall_active": bool(self.retrieval_policy.also_recall_from)
+            and self.retrieval_policy.conversation_scope == "memory",
             "background_model": (
                 {
                     key: self.background_llm_config.get(key)
@@ -16573,6 +16777,26 @@ class MemAgent:
             if getattr(shortcut, name) != getattr(default, name)
         }
         return replace_fields(self.retrieval_policy, **changes)
+
+    def _policy_also_recalling(self, policy: Any, memories: Any) -> Any:
+        """The call's policy with ``memories`` as the other memories it may
+        read (see ``run(also_recall_from=)``)."""
+        if isinstance(memories, str):
+            memories = [memories]
+        base = self._call_policy(policy) if policy is not None else None
+        return replace_fields(
+            base or self.retrieval_policy, also_recall_from=tuple(memories or ())
+        )
+
+    def with_also_recall_from(self, memories: Optional[Iterable[str]]) -> "MemAgent":
+        """Name other memories every turn of this agent may also read: a
+        team's shared memory, say, for an agent that also works in private
+        ones. Their conversations and entity records are recalled beside the
+        turn's own memory, marked with where they came from, and nothing is
+        written to them. ``None`` or ``[]`` reads no other memory. Saved with
+        the agent; ``run(also_recall_from=...)`` overrides it for one call."""
+        self.retrieval_policy = self._policy_also_recalling(None, memories)
+        return self
 
     def _active_retrieval_policy(self) -> Any:
         """The policy for this call: ``run(..., retrieval_policy=)`` when one
@@ -16707,8 +16931,14 @@ class MemAgent:
             if record_id:
                 record_ids.setdefault((str(source), _candidate_id(row)), record_id)
         grouped: Dict[MemoryType, List[str]] = {}
+        own_memory = str(self._current_memory_id or "")
         for item in selected:
             if not isinstance(item, dict):
+                continue
+            # A memory this turn only reads (``also_recall_from``) is left
+            # exactly as it was: its recency is its own members' doing.
+            came_from = (item.get("origin") or {}).get("memory_id")
+            if came_from and own_memory and came_from != own_memory:
                 continue
             source = str(item.get("source") or "")
             memory_type = self._REINFORCEMENT_MEMORY_TYPES.get(source)

@@ -70,6 +70,7 @@ class MemAgentBuilder:
         self._memory_consolidation: Any = None
         self._persona_learning: Any = None
         self._proactive: Any = None
+        self._also_recall_from: Any = None
         self._voice: bool = False
         self._voice_config: Any = None
         self._observability: Any = None
@@ -518,6 +519,28 @@ class MemAgentBuilder:
         self._retrieval_policy = policy
         return self
 
+    def _policy_with_other_memories(self) -> Any:
+        """The retrieval policy with ``with_also_recall_from`` applied."""
+        if self._also_recall_from is None:
+            return self._retrieval_policy
+        from dataclasses import replace
+
+        from ...retrieval import RetrievalPolicy
+
+        return replace(
+            RetrievalPolicy.from_value(self._retrieval_policy),
+            also_recall_from=tuple(self._also_recall_from or ()),
+        )
+
+    def with_also_recall_from(self, memories: Any) -> "MemAgentBuilder":
+        """Name other memories every turn may also read, such as a team's
+        shared memory for an agent that also works in private ones. Their
+        conversations and entity records are recalled, marked with where
+        they came from; nothing is written to them. Applied on top of
+        ``with_retrieval_policy``; see ``MemAgent.with_also_recall_from``."""
+        self._also_recall_from = [memories] if isinstance(memories, str) else memories
+        return self
+
     def with_background_model(self, model: Any) -> "MemAgentBuilder":
         """Run memory upkeep (summaries, reflection, consolidation) on a
         second model: an ``llm_config`` dict or a model instance."""
@@ -727,7 +750,7 @@ class MemAgentBuilder:
                 semantic_cache=self.config.semantic_cache,
                 semantic_cache_config=self._semantic_cache_config,
                 tool_cache=self._tool_cache_config,
-                retrieval_policy=self._retrieval_policy,
+                retrieval_policy=self._policy_with_other_memories(),
                 context_window_tokens=getattr(
                     self.config, "context_window_tokens", None
                 ),

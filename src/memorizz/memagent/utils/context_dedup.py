@@ -528,7 +528,8 @@ def _candidate_id(row: Any) -> str:
 
 
 def _candidate_origin(row: Any) -> Dict[str, str]:
-    """The stored record's own id and thread, for retrieval evaluation.
+    """The stored record's own id, thread and memory, for retrieval
+    evaluation and for saying where a recalled item came from.
 
     Kept apart from ``id`` (which prefers a parent source) so that the
     identifiers and fingerprints built from selected items do not change.
@@ -550,6 +551,9 @@ def _candidate_origin(row: Any) -> Dict[str, str]:
     )
     if thread:
         origin["thread_id"] = str(thread)
+    memory = row.get("memory_id") or content.get("memory_id")
+    if memory:
+        origin["memory_id"] = str(memory)
     return origin
 
 

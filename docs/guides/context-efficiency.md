@@ -318,7 +318,7 @@ The scopes:
 | Field | Values | Default |
 |---|---|---|
 | `conversation_scope` | `memory` (every thread of the memory), `thread`, `disabled` | `memory` |
-| `also_recall_from` | Other memory IDs whose conversations may be recalled and listed for the model, for a chat surface with a memory per conversation. Read only; ignored unless `conversation_scope` is `memory`. Only name memories that belong to the same person | none |
+| `also_recall_from` | Other memory IDs a turn may read beside its own: their conversations and entity records are recalled, each marked with the memory it came from. Read only, and recalling a row there does not count as a use of it. Ignored unless `conversation_scope` is `memory`. Also an argument of `agent.run`; see [one memory per turn](../getting-started/concepts.md#one-memory-per-turn). Only name memories the turn's user may see. | none |
 | `knowledge_base_scope` | `memory` (the attached knowledge bases), `namespace` (only `knowledge_base_namespaces`), `disabled` | `memory` |
 | `entity_scope` | `memory` (facts shared by the memory's threads), `thread` (a thread's facts stay in it, both written and recalled), `disabled` (not recalled automatically; the entity tools still work) | `memory` |
 | `workflow_scope` | `memory` (past workflows from every thread of the memory and user), `thread` (this thread's only), `disabled` | `disabled` |

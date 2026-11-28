@@ -10,7 +10,7 @@ import asyncio
 import json
 import logging
 import os
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
 from mcp.server import MCPServer
@@ -526,8 +526,14 @@ def create_memorizz_mcp_server(
         context: Optional[Dict[str, Any]] = None,
         event_format: Optional[str] = "progress",
         delivery_mode: Optional[str] = None,
+        also_recall_from: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        """Run a scoped turn. Opt into progress or memorizz.events.v1 notifications."""
+        """Run a scoped turn. Opt into progress or memorizz.events.v1 notifications.
+
+        The turn reads and writes one memory, ``memory_id``. ``also_recall_from``
+        names other memories it may also read (a team's shared memory, say):
+        their conversations and entity records are recalled, marked with the
+        memory they came from, and nothing is written to them."""
         if event_format is not None:
             from ..memory_history import memory_change_context
             from .streaming import execute_stream
@@ -552,6 +558,7 @@ def create_memorizz_mcp_server(
                         thread_id=thread_id,
                         context=context,
                         delivery_mode=delivery_mode,
+                        also_recall_from=also_recall_from,
                     )
             except MemorizzServerError as exc:
                 raise ToolError(f"{exc.code}: {exc.message}") from exc
@@ -565,6 +572,7 @@ def create_memorizz_mcp_server(
             memory_id=memory_id,
             thread_id=thread_id,
             context=context,
+            also_recall_from=also_recall_from,
         )
 
     @server.tool(annotations=write)

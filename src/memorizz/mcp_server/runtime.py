@@ -221,6 +221,26 @@ _EMBEDDINGS_HINT = (
 _CONNECTOR_TYPES = ("knowledge_base", "entity_memory")
 
 
+def _other_memories(value: Any) -> Dict[str, List[str]]:
+    """``also_recall_from`` as ``agent.run`` takes it, or nothing when the
+    caller named no other memory: the agent's own setting then applies."""
+    if value is None:
+        return {}
+    from ..retrieval import MAX_RECALL_MEMORIES
+
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise MemorizzServerError(
+            "invalid_also_recall_from", "also_recall_from is a list of memory IDs"
+        )
+    names = [str(item).strip() for item in value]
+    if any(not name for name in names) or len(names) > MAX_RECALL_MEMORIES:
+        raise MemorizzServerError(
+            "invalid_also_recall_from",
+            f"also_recall_from takes up to {MAX_RECALL_MEMORIES} memory IDs",
+        )
+    return {"also_recall_from": list(dict.fromkeys(names))}
+
+
 def _default_memory_id(
     identity: RequestIdentity, app_memory_id: str = PERSONAL_MEMORY_ID
 ) -> str:
@@ -2182,11 +2202,13 @@ class MemorizzRuntime:
         memory_id: Optional[str] = None,
         thread_id: Optional[str] = None,
         context: Optional[Dict[str, Any]] = None,
+        also_recall_from: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         self._require_scope(identity, EXECUTE_SCOPE)
         # Every agent turn persists conversation state, even when the selected
         # agent does not call an external mutating tool.
         self._require_scope(identity, WRITE_SCOPE)
+        other_memories = _other_memories(also_recall_from)
         text = str(message or "").strip()
         if not text:
             raise MemorizzServerError("invalid_message", "Message cannot be empty")
@@ -2218,6 +2240,7 @@ class MemorizzRuntime:
                         "user_id": identity.principal,
                         "mcp_principal": identity.principal,
                     },
+                    **other_memories,
                 )
                 if getattr(agent, "memory_provider", None) is not None:
                     agent.save()
@@ -2241,6 +2264,7 @@ class MemorizzRuntime:
             "agent_id": resolved_agent_id,
             "memory_id": resolved_memory_id,
             "thread_id": resolved_thread_id,
+            **other_memories,
             "response": str(response),
             "tool_outcomes": tool_outcomes,
         }
@@ -2255,12 +2279,14 @@ class MemorizzRuntime:
         thread_id=None,
         context=None,
         delivery_mode=None,
+        also_recall_from=None,
     ):
         """Authorized native stream; the agent lock covers generation AND saving."""
         from ..streaming import agent_event_stream, check_cancelled
 
         self._require_scope(identity, EXECUTE_SCOPE)
         self._require_scope(identity, WRITE_SCOPE)
+        other_memories = _other_memories(also_recall_from)
         text = str(message or "").strip()
         if not text:
             raise MemorizzServerError("invalid_message", "Message cannot be empty")
@@ -2293,6 +2319,7 @@ class MemorizzRuntime:
                     "user_id": identity.principal,
                     "mcp_principal": identity.principal,
                 },
+                **other_memories,
             }
 
         def finalize(session):
@@ -2315,6 +2342,7 @@ class MemorizzRuntime:
                 agent_id=resolved_agent_id,
                 memory_id=resolved_memory_id,
                 thread_id=resolved_thread_id,
+                **other_memories,
                 response=session.answer,
                 proposal=session.approval,
                 persistence=session.persistence,

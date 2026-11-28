@@ -530,6 +530,13 @@ To keep each conversation on its own, turn off **Settings → Memory → Across
 conversations** for that agent. An agent with sealed conversations (set under
 *Conversation privacy* on its page) never crosses, in either direction.
 
+**Settings → Memory → Also read these memories** names memories outside the
+agent's own conversations, one ID per line: a team's shared memory, say.
+Every chat then recalls their conversations and entity records, marked with
+the memory they came from, and never writes to them. It is read only while
+**Across conversations** is on. The Overview's *How this agent remembers*
+lists them under **Also reads**.
+
 The list covers every conversation shown for the agent, including ones made
 from the CLI, the SDK or Simuground. From Python, the same reach is
 `RetrievalPolicy(also_recall_from=[...])`, passed to `agent.run`; only name

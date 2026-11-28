@@ -1,5 +1,71 @@
 # Changelog
 
+## Unreleased
+
+### Changed behaviour
+
+- **`memory_id` given a list is an error.** A turn reads and writes one
+  memory. `agent.run(q, memory_id=["a", "b"])` used to run in a new memory
+  literally named `"['a', 'b']"` and add it to the agent's `memory_ids`. It
+  now raises `TypeError` before the turn starts, from `run`, `run_stream` and
+  `run_stream_events`, and the message names `also_recall_from`.
+- **Recalling from another memory leaves it exactly as it was.** A row
+  recalled through `also_recall_from` no longer has its access count and
+  last-access time updated: a memory's recency reflects the turns that ran
+  in it. In the playground, where a chat recalls the agent's other
+  conversations this way, a recall no longer refreshes the row it found.
+- **"Your other recent conversations" lists the agent's own.** In a memory
+  several agents share, a colleague's conversation was listed to the model
+  as one of its own, with "your last reply began". It is still recalled; it
+  is no longer attributed.
+
+### Added
+
+- **Work in one memory and read others.** `agent.run(question,
+  memory_id="support-desk", also_recall_from=["fern-ember"])` runs a turn in
+  one memory and lets it read others, such as a team's shared memory. It is
+  the existing `RetrievalPolicy(also_recall_from=...)` as an argument of
+  `run`, `run_stream` and `run_stream_events`, and it now reads more:
+  - **Entity records**, not only conversations. A decision a team keeps as a
+    record is read from a private memory as its current value, under
+    `From memory fern-ember:`. `entity_memory_lookup` returns such records
+    apart, as `matches_in_other_memories`, each marked `read_only`.
+  - **Everything read says where it came from.** A recalled message carries
+    `from memory fern-ember`, and each recalled item's `origin` has a
+    `memory_id`.
+  - **Writes stay in `memory_id`.** `entity_memory_upsert` refuses a record
+    that belongs to a memory the turn only reads, by ID or by name, instead
+    of saving a private copy that disagrees with the shared one.
+  - **On the agent**: `agent.with_also_recall_from([...])` and
+    `MemAgentBuilder.with_also_recall_from([...])` set it for every turn and
+    save it; `also_recall_from=[]` on a call reads no other memory.
+    `describe_memory()` reports it.
+  - **MCP**: `memorizz_execute_agent` takes `also_recall_from`.
+  - **Console**: **Settings → Memory → Also read these memories** on the
+    playground, read before the agent's own other conversations, and an
+    **Also reads** line in *How this agent remembers*.
+  - **CLI**: `memorizz agents create --also-recall-from ID` and
+    `memorizz agents update ID --also-recall-from ID` (repeatable; `""`
+    clears it).
+  See [one memory per turn](docs/getting-started/concepts.md#one-memory-per-turn).
+
+### Fixed
+
+- **A harness run's tool steps no longer spin after the run has finished.**
+  On a run's page, every tool step of a pi or Droid run kept its spinner and
+  showed its input but never its result, and a failed call was not marked as
+  one. The trace view paired a result with its call by `id` and
+  `tool_use_id` and read the output from `content`; pi and Droid report
+  `call_id` and `text`. It now reads both shapes, so runs already recorded
+  draw correctly too. Hermes names only the tool on each side, so its results
+  are paired with the oldest call of that tool still waiting.
+  - A shell command or an edit that pi, Droid or Hermes reports as a tool
+    call now shows its output, and is marked when it failed.
+  - Once a run has ended, a call whose result never arrived stops spinning
+    and says "no result recorded".
+  - The run's Memory tab had the same gap: a memory lookup made by pi or
+    Droid showed no outcome. It now shows what was found, or the failure.
+
 ## 0.17.29 — 2026-11-28
 
 ### Added

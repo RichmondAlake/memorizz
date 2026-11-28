@@ -20,6 +20,44 @@ Pass scope on every request in multi-user applications.
 | `user_id` | Tenant/end-user isolation boundary | `user-42` |
 | `thread_id` | One conversation or workstream | `ticket-918` |
 
+### One memory per turn
+
+A turn reads and writes exactly one memory: the `memory_id` you pass. It takes
+a single ID. A list is refused with an error that names `also_recall_from`.
+
+```python
+sam.run(question, memory_id="support-desk")
+```
+
+An agent's `memory_ids` is the list of memories it has worked in, with the
+first as its default. It is not a set of memories every turn reads. A turn
+with no `memory_id` stays in the memory the agent last ran in, so pass
+`memory_id` on every call when an agent works in more than one.
+
+To work in one memory and read another, name the other:
+
+```python
+sam.run(question, memory_id="support-desk", also_recall_from=["fern-ember"])
+```
+
+| | `memory_id` | `also_recall_from` |
+|---|---|---|
+| Conversations | read and written | recalled, marked `from memory fern-ember` |
+| Entity records | read and written | read, under `From memory fern-ember:`; a write to one is refused |
+| The turn itself | recorded here | never recorded there |
+| Recall statistics | updated | left as they were |
+
+`agent.with_also_recall_from([...])` (and the builder's method of the same
+name) sets it for every turn and is saved with the agent;
+`also_recall_from=[]` on a call reads no other memory that turn. A
+knowledge base is attached to the agent, not filed under a memory, so it
+follows the agent into every memory without this.
+
+Three limits. A `thread`-scoped or sealed retrieval policy reads no other
+memory, and neither does a delegate's task. `entity_scope` other than
+`memory` reads no other memory's records. An agent with a learning control
+plane lists its other conversations but does not recall from other memories.
+
 `None` is an anonymous/legacy user scope, not a wildcard. Provider APIs that
 support an omitted-filter sentinel distinguish “do not filter by user” from
 “only rows whose `user_id` is null.” See

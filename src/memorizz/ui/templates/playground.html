@@ -21,7 +21,7 @@
 <script src="/static/js/playground-proactive.js?v=4" defer></script>
 <script src="/static/js/playground-displays.js?v=7"></script>
 <link rel="stylesheet" href="/static/css/pages/harnesses.css?v=31">
-<script src="/static/js/harness-trajectory.js?v=16"></script>
+<script src="/static/js/harness-trajectory.js?v=17"></script>
 <script src="/static/js/playground-harness.js?v=5" defer></script>
 <script src="/static/js/chat-preview.js?v=1" defer></script>
 <style>
@@ -1138,6 +1138,16 @@
                 <p class="form-hint">This agent's conversations are sealed: nothing crosses between them. Change that under Conversation privacy on <a href="/agents/{{ agent.agent_id }}/edit#section-memory">the agent's page</a>.</p>
                 {% else %}
                 <p class="form-hint">On: a chat can recall the others and is given a short list of them. Off: each conversation stands alone.</p>
+                {% endif %}
+            </div>
+            <div class="config-field">
+                <label for="cfg-also-recall-from">Also read these memories</label>
+                <input type="hidden" name="also_recall_from_present" value="1">
+                <textarea id="cfg-also-recall-from" name="also_recall_from" rows="2" placeholder="team-memory" spellcheck="false" {% if recall_scope != 'across' %}disabled{% endif %}>{{ also_recall_from }}</textarea>
+                {% if recall_scope != 'across' %}
+                <p class="form-hint">Read only while <strong>Across conversations</strong> is on.{% if also_recall_from %} The memories named here are kept.{% endif %}</p>
+                {% else %}
+                <p class="form-hint">Memory IDs, one per line: a team's shared memory, say. Every chat can recall their conversations and entity records, marked with the memory they came from. Nothing is ever written to them. Only name memories this agent's users may see.</p>
                 {% endif %}
             </div>
             <div class="config-field config-field--toggle">
@@ -3105,10 +3115,11 @@ function pgOpenSettingsGroup(key, focusId) {
         memory: function() {
             const kinds = [on('cfg-enable-entity-memory') && 'Entity', on('cfg-enable-workflow-memory') && 'Workflow'].filter(Boolean);
             const across = document.getElementById('cfg-recall-across');
+            const others = value('cfg-also-recall-from').split(/[\n,]/).map(function(item) { return item.trim(); }).filter(Boolean);
             return [
                 across && across.disabled ? 'Conversations sealed' : on('cfg-recall-across') ? 'Recalls across conversations' : 'Each conversation on its own',
                 kinds.length ? kinds.join(' and ') + ' memory on' : 'Entity and workflow memory off',
-            ];
+            ].concat(others.length ? ['Also reads ' + (others.length === 1 ? others[0] : others.length + ' memories')] : []);
         },
         persona: function() {
             const name = value('cfg-persona-name').trim(), role = value('cfg-persona-role').trim();
@@ -5114,6 +5125,7 @@ document.querySelectorAll('.pg-message-text[data-md-raw]').forEach(function(el) 
             + row('Conversations', data.sealed
                 ? 'Sealed: nothing said in one conversation reaches another'
                 : 'Recall reaches ' + escapeHtml(policy.conversation_scope === 'thread' ? 'the current conversation only' : policy.conversation_scope === 'disabled' ? 'no conversation' : 'every conversation of the memory'))
+            + ((data.also_recall_from || []).length ? row('Also reads', chips(data.also_recall_from) + (data.also_recall_active ? ' <span class="form-hint">read only</span>' : ' <span class="form-hint">not read: conversations are kept apart</span>')) : '')
             + row('Knowledge base', escapeHtml(policy.knowledge_base_scope === 'disabled' ? 'Not recalled automatically' : policy.knowledge_base_scope === 'namespace' ? 'Only ' + (policy.knowledge_base_namespaces || []).join(', ') : 'Recalled from the attached knowledge bases'))
             + row('Memory tools', chips(data.memory_tools))
             + row('Background model', background

@@ -1255,6 +1255,25 @@ def _recall_scope(agent: Any) -> str:
     return "across"
 
 
+def _also_recall_from(agent: Any) -> List[str]:
+    """The other memories an agent is set to read in every conversation."""
+    policy = getattr(agent, "retrieval_policy", None) if agent else None
+    if not isinstance(policy, dict):
+        policy = policy.to_dict() if hasattr(policy, "to_dict") else {}
+    names = policy.get("also_recall_from") or []
+    if isinstance(names, str):
+        names = [names]
+    return [_to_text(name).strip() for name in names if _to_text(name).strip()]
+
+
+def _parse_memory_names(text: Any) -> List[str]:
+    """Memory IDs typed one per line (or with commas), without repeats."""
+    from ...retrieval import MAX_RECALL_MEMORIES
+
+    names = [part.strip() for part in _to_text(text).replace(",", "\n").splitlines()]
+    return list(dict.fromkeys(name for name in names if name))[:MAX_RECALL_MEMORIES]
+
+
 def _playground_recall_policy(agent_instance: Any, memory_id: Optional[str]) -> Any:
     """The agent's recall policy with its other conversations to read from,
     or None to leave the policy as it is (sealed, thread-scoped, or no
@@ -1265,8 +1284,10 @@ def _playground_recall_policy(agent_instance: Any, memory_id: Optional[str]) -> 
     if getattr(policy, "conversation_scope", None) != "memory":
         return None
     current = _to_text(memory_id).strip()
-    # Newest conversations first; the policy caps how many it will read.
-    others = [
+    # The memories the agent is set to read come first (a team's shared one,
+    # say), then its own conversations, newest first; the policy caps how
+    # many it will read.
+    others = _also_recall_from(agent_instance) + [
         _to_text(item).strip()
         for item in reversed(getattr(agent_instance, "memory_ids", None) or [])
     ]
@@ -1610,6 +1631,7 @@ async def agent_playground(
             "instruction": instruction,
             "max_steps": max_steps,
             "recall_scope": _recall_scope(agent),
+            "also_recall_from": "\n".join(_also_recall_from(agent)),
             "sandbox_provider": sandbox_provider,
             "sandbox_default": sandbox_default,
             "sandbox_effective": sandbox_effective,
@@ -2872,6 +2894,16 @@ async def agent_playground_config_update(request: Request, agent_id: str):
             chosen.pop("conversation_scope", None)
         else:
             chosen["conversation_scope"] = "thread"
+        retrieval_policy_value = chosen or None
+    if "also_recall_from_present" in form and "also_recall_from" in form:
+        # A disabled field is not posted, so the names survive a change made
+        # while conversations are kept apart.
+        chosen = dict(retrieval_policy_value or {})
+        names = _parse_memory_names(form.get("also_recall_from"))
+        if names:
+            chosen["also_recall_from"] = names
+        else:
+            chosen.pop("also_recall_from", None)
         retrieval_policy_value = chosen or None
     updated = existing.model_copy(
         update={

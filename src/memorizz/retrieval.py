@@ -126,12 +126,17 @@ class RetrievalPolicy:
     ``"thread"`` from the current thread only, ``"disabled"`` (the default)
     none. A thread-scoped or sealed policy keeps it to the current thread.
 
-    ``also_recall_from`` names other memories whose conversations may be
-    recalled alongside this one's, and listed for the model as its other
-    recent conversations. It is for a chat surface where each conversation
-    has a memory of its own and one person owns them all (the console's
-    playground). It only reads; nothing is written to those memories. Never
-    list another person's memory here.
+    ``also_recall_from`` names other memories a turn may read beside the one
+    it runs in: a team's shared memory while working in a private one, or a
+    person's other conversations on a chat surface that keeps a memory per
+    conversation (the console's playground). Their conversations and their
+    entity records are recalled, each marked with the memory it came from,
+    and the agent's own conversations there are listed as its other recent
+    ones. It only reads: nothing is written to those memories, a record of
+    theirs cannot be changed through the turn, and recalling a row there
+    does not count as a use of it. A turn's ``user_id`` applies to them as
+    it does to its own memory; never list a memory the turn's user may not
+    see. ``agent.run(also_recall_from=[...])`` sets it for one call.
 
     ``read_routing`` asks a decision model, before recall, which kinds of
     memory a request needs: episodic (past conversations), semantic (the
