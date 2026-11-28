@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.30 — 2026-11-28
 
 ### Changed behaviour
 
