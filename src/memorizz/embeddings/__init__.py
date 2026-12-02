@@ -26,6 +26,7 @@ class EmbeddingProvider(Enum):
     VOYAGEAI = "voyageai"
     AZURE = "azure"
     HUGGINGFACE = "huggingface"
+    ASSETFEED = "assetfeed"
 
 
 class BaseEmbeddingProvider(ABC):
@@ -143,6 +144,10 @@ class EmbeddingManager:
             from .huggingface import HuggingFaceEmbeddingProvider
 
             return HuggingFaceEmbeddingProvider(self.config)
+        elif self.provider_type == EmbeddingProvider.ASSETFEED:
+            from .assetfeed import AssetFeedEmbeddingProvider
+
+            return AssetFeedEmbeddingProvider(self.config)
         else:
             raise ValueError(f"Provider {self.provider_type} not implemented")
 
