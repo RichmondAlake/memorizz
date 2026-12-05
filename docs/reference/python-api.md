@@ -281,18 +281,40 @@ the server; `meetings()` and `chat()` read it back, and open only the agent that
 key published. `meetings_tool()` gives a local agent a read-only
 `simuground_meetings` tool, so prospection can scan who its copy met.
 
-::: memorizz.cloud
+::: memorizz.cloud.connect
     options:
       show_source: false
-      show_root_heading: false
-      members:
-        - connect
-        - publish
-        - status
-        - meetings
-        - chat
-        - meetings_tool
-        - CloudError
+      show_root_heading: true
+
+::: memorizz.cloud.publish
+    options:
+      show_source: false
+      show_root_heading: true
+
+::: memorizz.cloud.status
+    options:
+      show_source: false
+      show_root_heading: true
+
+::: memorizz.cloud.meetings
+    options:
+      show_source: false
+      show_root_heading: true
+
+::: memorizz.cloud.chat
+    options:
+      show_source: false
+      show_root_heading: true
+
+::: memorizz.cloud.meetings_tool
+    options:
+      show_source: false
+      show_root_heading: true
+
+::: memorizz.cloud.CloudError
+    options:
+      show_source: false
+      show_root_heading: true
 
 ## Meta-harness
 
