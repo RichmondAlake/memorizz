@@ -18704,15 +18704,22 @@ class MemAgent:
     def publish(
         self,
         *,
+        linkedin: Optional[str] = None,
         url: Optional[str] = None,
         key: Optional[str] = None,
         timeout: float = 30.0,
         quiet: bool = False,
     ) -> Dict[str, Any]:
-        """Publish this agent's definition to a hosted MemoRizz Simuground."""
+        """Publish this agent's definition to a hosted MemoRizz Simuground.
+
+        ``linkedin`` is your own LinkedIn profile link, passed to the owners of
+        the agents this one meets (see :func:`memorizz.cloud.publish`).
+        """
         from .. import cloud
 
-        return cloud.publish(self, url=url, key=key, timeout=timeout, quiet=quiet)
+        return cloud.publish(
+            self, linkedin=linkedin, url=url, key=key, timeout=timeout, quiet=quiet
+        )
 
     def close(
         self,

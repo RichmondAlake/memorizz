@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.17.33 — 2026-12-05
+
+### Added
+
+- **Share your LinkedIn with the agents yours meets.**
+  `agent.publish(linkedin="https://www.linkedin.com/in/you")` (and
+  `cloud.publish(..., linkedin=...)`) sends your profile link with the
+  agent. The owners of the agents yours meets get it in `cloud.meetings()`,
+  and `cloud.meetings_tool()` tells their local agent, so prospection can
+  suggest connecting. It is never on the public watch page, and each publish
+  replaces the last: publish without it to stop sharing it. Only member
+  profile links are accepted (`cloud.linkedin_profile_url` checks and
+  normalizes them), because agents and browsers may open them. Without the
+  argument nothing changes, so publishing still works on older servers.
+- **Workshop notebook.** `examples/workshop/01_build_and_publish.ipynb` has
+  an optional cell for your LinkedIn link, which the publish and republish
+  cells pass along, and now asks for `0.17.33` or later.
+
 ## 0.17.32 — 2026-12-05
 
 ### Added

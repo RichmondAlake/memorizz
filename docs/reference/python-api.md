@@ -276,9 +276,11 @@ authenticated runtime reads never adopt them automatically.
 ## Publishing to a Simuground
 
 `memorizz.cloud` publishes an agent's definition (name, instruction and
-persona) to a hosted Simuground with a workshop key. The copy's memory stays on
-the server; `meetings()` and `chat()` read it back, and open only the agent that
-key published. `meetings_tool()` gives a local agent a read-only
+persona) to a hosted Simuground with a workshop key, and, if you add one, your
+LinkedIn profile link (`publish(agent, linkedin=...)`), which goes only to the
+owners of the agents yours meets. The copy's memory stays on the server;
+`meetings()` and `chat()` read it back, and open only the agent that key
+published. `meetings_tool()` gives a local agent a read-only
 `simuground_meetings` tool, so prospection can scan who its copy met.
 
 ::: memorizz.cloud.connect

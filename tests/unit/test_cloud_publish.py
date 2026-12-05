@@ -345,3 +345,95 @@ def test_meetings_tool_is_read_only_and_describes_who_was_met():
     assert cloud.describe_meetings({"name": "Ada", "met": []}).endswith(
         "has not met anyone in the Simuground yet."
     )
+
+
+# ---- sharing the owner's LinkedIn link with the agents theirs meets -------
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "https://www.linkedin.com/in/ada-lovelace",
+        "https://www.linkedin.com/in/ada-lovelace/",
+        "linkedin.com/in/ada-lovelace",
+        "www.linkedin.com/in/ada-lovelace?utm_source=share&trk=x#top",
+        "http://uk.linkedin.com/in/ada-lovelace",
+        "  https://LinkedIn.com/IN/ada-lovelace  ",
+    ],
+)
+def test_a_linkedin_profile_link_is_kept_in_one_form(given):
+    assert (
+        cloud.linkedin_profile_url(given) == "https://www.linkedin.com/in/ada-lovelace"
+    )
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "https://www.linkedin.com/company/memorizz",
+        "https://www.linkedin.com/posts/ada_activity-1",
+        "https://www.linkedin.com/in/ada/details/experience",
+        "https://linkedin.com.evil.example/in/ada-lovelace",
+        "https://evil.example/www.linkedin.com/in/ada-lovelace",
+        "https://user@www.linkedin.com/in/ada-lovelace",
+        "https://www.linkedin.com:8443/in/ada-lovelace",
+        "javascript:alert(1)//www.linkedin.com/in/ada",
+        "https://www.linkedin.com/in/a",
+        "https://www.linkedin.com/in/ada<script>",
+        "ftp://www.linkedin.com/in/ada-lovelace",
+    ],
+)
+def test_anything_but_a_member_profile_is_refused(given):
+    with pytest.raises(ValueError, match="LinkedIn profile link"):
+        cloud.linkedin_profile_url(given)
+
+
+def test_publish_sends_the_linkedin_link_only_when_given(capsys):
+    sent = []
+
+    def fake_request(method, url, *, headers=None, json=None, timeout=None):
+        sent.append(json)
+        return _JsonResponse(200, {"ok": True, "agent_id": "a-1", "name": "Ada"})
+
+    agent = {"name": "Ada", "instruction": "You are Ada."}
+    assert (
+        cloud.linkedin_profile_url("") is None
+        and cloud.linkedin_profile_url(None) is None
+    )
+    cloud.connect("https://platform.memorizz.dev", key="wk_owner_key")
+    with patch("requests.request", side_effect=fake_request):
+        cloud.publish(agent, linkedin="linkedin.com/in/ada-lovelace?trk=x")
+        cloud.publish(agent, quiet=True)
+        with pytest.raises(CloudError) as bad:
+            cloud.publish(agent, linkedin="https://www.linkedin.com/company/x")
+
+    assert sent[0]["linkedin"] == "https://www.linkedin.com/in/ada-lovelace"
+    # Without one, the field is left out, so older servers still accept it.
+    assert "linkedin" not in sent[1]
+    # A wrong link fails before anything is sent.
+    assert bad.value.code == "invalid_linkedin" and len(sent) == 2
+    assert "will see your LinkedIn: https://www.linkedin.com/in/ada-lovelace" in (
+        capsys.readouterr().out
+    )
+
+
+def test_memagent_publish_passes_the_linkedin_link_through():
+    agent = MemAgent.__new__(MemAgent)
+    with patch.object(cloud, "publish", return_value={"ok": True}) as published:
+        agent.publish(linkedin="https://www.linkedin.com/in/ada-lovelace", quiet=True)
+    assert (
+        published.call_args.kwargs["linkedin"]
+        == "https://www.linkedin.com/in/ada-lovelace"
+    )
+
+
+def test_the_meetings_tool_shows_each_owners_linkedin_link():
+    met = dict(
+        MEETINGS,
+        met=[dict(MEETINGS["met"][0], linkedin="https://www.linkedin.com/in/bob")],
+    )
+    text = cloud.describe_meetings(met)
+    assert "- Bob's networking agent" in text
+    assert "Their owner's LinkedIn: https://www.linkedin.com/in/bob" in text
+    # Nothing is said about a link nobody shared.
+    assert "LinkedIn" not in cloud.describe_meetings(MEETINGS)

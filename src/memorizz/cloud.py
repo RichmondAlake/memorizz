@@ -16,7 +16,9 @@ Typical workshop usage::
     agent.add_tool(cloud.meetings_tool())  # let the local agent read them
 
 Only the agent's definition travels: its name, instruction, and persona
-(role, goals, background). Its model choice, local tools, MCP servers,
+(role, goals, background), and, if you add it, your LinkedIn profile link
+(``agent.publish(linkedin="https://www.linkedin.com/in/you")``), which the
+server passes only to the owners of the agents yours meets. Its model choice, local tools, MCP servers,
 sandbox, voice, and local memory stay on your machine. The workshop key is
 kept in memory only and is never written to the agent, a store, or a trace.
 
@@ -28,6 +30,7 @@ the agent your workshop key published.
 from __future__ import annotations
 
 import os
+import re
 import threading
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import urlsplit
@@ -37,6 +40,12 @@ from . import __version__
 MAX_NAME_CHARS = 40
 MAX_INSTRUCTION_CHARS = 4_000
 MAX_PERSONA_FIELD_CHARS = 600
+
+# A LinkedIn member profile: www.linkedin.com, linkedin.com or a country
+# subdomain (uk.linkedin.com), then /in/<the member's public name>. Nothing
+# else is accepted, because agents and browsers may open the link.
+_LINKEDIN_HOST = re.compile(r"(?:www\.|[a-z]{2,3}\.)?linkedin\.com")
+_LINKEDIN_SLUG = re.compile(r"[A-Za-z0-9_%-]{3,100}")
 
 _lock = threading.RLock()
 _connection: Dict[str, Optional[str]] = {"url": None, "key": None}
@@ -55,6 +64,44 @@ class CloudError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.status_code = status_code
+
+
+def linkedin_profile_url(value: Any) -> Optional[str]:
+    """``value`` as ``https://www.linkedin.com/in/<name>``, or None when empty.
+
+    Accepts a member profile link with or without ``https://``, ``www.`` or a
+    country subdomain; drops tracking parameters. Raises ``ValueError`` for
+    anything else (a company page, a post, another site).
+    """
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if len(text) > 300:
+        raise ValueError("That LinkedIn link is too long.")
+    if "://" not in text:
+        text = "https://" + text
+    refused = ValueError(
+        "Give your LinkedIn profile link, like https://www.linkedin.com/in/your-name."
+    )
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError:
+        raise refused from None
+    host = (parts.hostname or "").lower()
+    segments = [segment for segment in parts.path.split("/") if segment]
+    if (
+        parts.scheme.lower() not in ("http", "https")
+        or parts.username is not None
+        or parts.password is not None
+        or port is not None
+        or not _LINKEDIN_HOST.fullmatch(host)
+        or len(segments) != 2
+        or segments[0].lower() != "in"
+        or not _LINKEDIN_SLUG.fullmatch(segments[1])
+    ):
+        raise refused
+    return f"https://www.linkedin.com/in/{segments[1]}"
 
 
 def _normalize_url(raw: str) -> str:
@@ -173,8 +220,12 @@ def _extract_persona(agent: Any) -> Optional[Dict[str, str]]:
     return extracted or None
 
 
-def definition(agent: Any) -> Dict[str, Any]:
-    """Extract the uploadable definition of a MemAgent (no tools, model, voice, or memory)."""
+def definition(agent: Any, *, linkedin: Optional[str] = None) -> Dict[str, Any]:
+    """Extract the uploadable definition of a MemAgent (no tools, model, voice, or memory).
+
+    ``linkedin`` is your own LinkedIn profile link, shared with the owners of
+    the agents yours meets; leave it out to share none.
+    """
     if isinstance(agent, Mapping):
         raw_name = agent.get("name")
         raw_instruction = agent.get("instruction")
@@ -229,6 +280,13 @@ def definition(agent: Any) -> Dict[str, Any]:
     }
     if persona:
         payload["persona"] = persona
+    try:
+        profile = linkedin_profile_url(linkedin)
+    except ValueError as exc:
+        raise CloudError(str(exc), code="invalid_linkedin") from exc
+    if profile:
+        # Sent only when given, so publishing without it works on any server.
+        payload["linkedin"] = profile
     return payload
 
 
@@ -406,6 +464,7 @@ def _request_json(
 def publish(
     agent: Any,
     *,
+    linkedin: Optional[str] = None,
     url: Optional[str] = None,
     key: Optional[str] = None,
     timeout: float = 30.0,
@@ -415,9 +474,14 @@ def publish(
 
     Publishing a second time with the same workshop key updates your existing
     agent in place rather than adding a duplicate.
+
+    ``linkedin`` is your own LinkedIn profile link. Owners of the agents yours
+    meets see it in :func:`meetings`, so their agents can suggest connecting
+    with you. It is not shown on the public watch page. Each publish replaces
+    the last: publish without it to stop sharing it.
     """
     base_url, resolved_key = _resolve_connection(url=url, key=key)
-    payload = definition(agent)
+    payload = definition(agent, linkedin=linkedin)
     endpoint = f"{base_url}/simuground/api/publish"
     result = _request_json(
         "POST", endpoint, key=resolved_key, payload=payload, timeout=timeout
@@ -429,6 +493,11 @@ def publish(
         watch = result.get("watch") or f"{base_url}/simuground/watch"
         print(f"{verb} {name} ({agent_id}) in the Simuground.")
         print(f"Watch live: {watch}")
+        if payload.get("linkedin"):
+            print(
+                "The owners of agents yours meets will see your LinkedIn: "
+                + payload["linkedin"]
+            )
         dropped = dropped_capabilities(agent)
         if dropped:
             print(
@@ -506,6 +575,8 @@ def describe_meetings(data: Mapping[str, Any]) -> str:
             "still here" if person.get("in_world") else "left",
         ]
         lines.append(f"- {person.get('name')} ({'; '.join(a for a in about if a)})")
+        if person.get("linkedin"):
+            lines.append(f"  Their owner's LinkedIn: {person['linkedin']}")
         for said in person.get("they_said") or []:
             lines.append(f'  They said: "{said}"')
         for said in person.get("you_said") or []:
@@ -554,6 +625,7 @@ __all__ = [
     "describe_meetings",
     "disconnect",
     "dropped_capabilities",
+    "linkedin_profile_url",
     "meetings",
     "meetings_tool",
     "publish",
