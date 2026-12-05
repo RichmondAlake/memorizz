@@ -1091,6 +1091,16 @@ def _build_agent_nav_items(
             logger.error(f"Failed to list agents for navigation: {exc}")
             return []
 
+    from .guest import guest
+
+    scope = guest()
+    if scope is not None:
+        # A guest of one playground sees their own agent only.
+        agents = [
+            agent
+            for agent in agents
+            if _extract_agent_identifier(agent) == scope.agent_id
+        ]
     ordered_agents = _sort_agents_by_last_run_desc(
         agents, last_run_by_agent=last_run_by_agent
     )

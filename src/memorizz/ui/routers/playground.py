@@ -35,6 +35,7 @@ from fastapi.responses import (
 )
 
 from .. import agent_status
+from ..guest import guest as _guest
 from ..helpers import (
     SANDBOX_OFF,
     _agent_entity_memory_enabled,
@@ -1079,6 +1080,14 @@ def _harness_delegates(agent: Any) -> List[str]:
     return labels
 
 
+def _host_default(name: str) -> str:
+    """A console-wide default from the environment. A guest's agent runs
+    without these (see memorizz.ui.guest), so their page shows none."""
+    if _guest() is not None:
+        return ""
+    return os.environ.get(name, "")
+
+
 def _harness_service():
     from ..state import get_meta_harness
 
@@ -1551,7 +1560,7 @@ async def agent_playground(
         sandbox_provider = sandbox_provider.get("provider", "")
     # With nothing saved the agent follows the console's default; "none"
     # turns code execution off for this agent whatever the default is.
-    sandbox_default = os.environ.get("MEMORIZZ_DEFAULT_SANDBOX_PROVIDER", "").strip()
+    sandbox_default = _host_default("MEMORIZZ_DEFAULT_SANDBOX_PROVIDER").strip()
     sandbox_choice = _to_text(sandbox_provider or "").strip().lower()
     if not sandbox_choice and not sandbox_default:
         sandbox_choice = SANDBOX_OFF
@@ -1565,7 +1574,7 @@ async def agent_playground(
     browser_control_provider = (
         _normalize_browser_control_provider_name(browser_control_config)
         or _normalize_browser_control_provider_name(
-            os.environ.get("MEMORIZZ_BROWSER_CONTROL_PROVIDER", "")
+            _host_default("MEMORIZZ_BROWSER_CONTROL_PROVIDER")
         )
         or ""
     )
@@ -1582,7 +1591,7 @@ async def agent_playground(
             getattr(agent, "internet_access_provider", None) if agent else None
         )
         or _normalize_internet_provider_name(
-            os.environ.get("MEMORIZZ_DEFAULT_INTERNET_PROVIDER", "")
+            _host_default("MEMORIZZ_DEFAULT_INTERNET_PROVIDER")
         )
         or ""
     )
@@ -1599,7 +1608,7 @@ async def agent_playground(
             getattr(agent, "skills_marketplace_provider", None) if agent else None
         )
         or _normalize_skills_marketplace_provider_name(
-            os.environ.get("MEMORIZZ_DEFAULT_SKILLS_MARKETPLACE_PROVIDER", "")
+            _host_default("MEMORIZZ_DEFAULT_SKILLS_MARKETPLACE_PROVIDER")
         )
         or ""
     )
@@ -1726,6 +1735,10 @@ async def agent_playground(
             "default_memory_id": default_memory_id,
             "harness_delegates": harness_delegates,
             "harness_roots": harness_roots,
+            # A guest (memorizz.ui.guest) chats and keeps conversations;
+            # every other control is off.
+            "ui_read_only": _guest() is not None,
+            "guest_mode": _guest() is not None,
         },
     )
 
@@ -1755,6 +1768,9 @@ async def nav_agent_status(ids: str = ""):
     if not _state["provider"]:
         return {"agents": {}}
     wanted = [value.strip() for value in ids.split(",") if value.strip()]
+    from ..guest import keep_to_scope
+
+    wanted = keep_to_scope(wanted)
     if not wanted:
         return {"agents": {}}
     from ..helpers import _list_agents
@@ -1797,13 +1813,32 @@ async def agent_playground_stream(request: Request, agent_id: str):
         str(form.get("answer_harness", "")).strip().lower().replace("_", "-")
     )
     answer_model = str(form.get("answer_model", "")).strip() or None
+    from ..guest import before_turn, check_memory_id, refuse_turn_fields
+
+    # Read here: the turn itself runs on another thread.
+    is_guest = _guest() is not None
+    if not query:
+        raise HTTPException(status_code=400, detail="No query provided")
+    if is_guest:
+        # As the agent was saved, in one of its own conversations, within the
+        # guest's turn limit.
+        stored = await run_in_threadpool(_state["provider"].retrieve_memagent, agent_id)
+        if not stored:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        refuse_turn_fields(form, stored)
+        override_model = override_instruction = None
+        await run_in_threadpool(
+            check_memory_id,
+            stored,
+            memory_id,
+            new_ok=True,
+            exists=lambda candidate: bool(_load_thread_messages(candidate, limit=1)),
+        )
+        before_turn()
     if answer_harness:
         if _state.get("read_only"):
             raise HTTPException(status_code=403, detail="This console is read-only")
         await run_in_threadpool(_check_answer_harness, answer_harness)
-
-    if not query:
-        raise HTTPException(status_code=400, detail="No query provided")
 
     import asyncio
     import time
@@ -1882,7 +1917,7 @@ async def agent_playground_stream(request: Request, agent_id: str):
                 if stored_agent
                 else None
             )
-            if not sandbox_cfg:
+            if not sandbox_cfg and not is_guest:
                 sandbox_cfg = os.environ.get("MEMORIZZ_DEFAULT_SANDBOX_PROVIDER", "")
             if _sandbox_is_off(sandbox_cfg):
                 # This agent runs no code, whatever the console's default.
@@ -1915,7 +1950,7 @@ async def agent_playground_stream(request: Request, agent_id: str):
             getattr(stored_agent, "browser_control", None) if stored_agent else None
         )
         stored_browser_config = browser_config
-        if not browser_config:
+        if not browser_config and not is_guest:
             browser_name = _normalize_browser_control_provider_name(
                 os.environ.get("MEMORIZZ_BROWSER_CONTROL_PROVIDER", "")
             )
@@ -1956,7 +1991,7 @@ async def agent_playground_stream(request: Request, agent_id: str):
             if stored_agent
             else None
         )
-        if not internet_provider_name:
+        if not internet_provider_name and not is_guest:
             internet_provider_name = _normalize_internet_provider_name(
                 os.environ.get("MEMORIZZ_DEFAULT_INTERNET_PROVIDER", "")
             )
@@ -2464,6 +2499,11 @@ async def agent_delete_thread(agent_id: str, memory_id: str):
     memory_ids = list(getattr(agent, "memory_ids", None) or [])
     if memory_id not in memory_ids:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    scope = _guest()
+    if scope is not None and memory_id in tuple(scope.protected_memory_ids or ()):
+        raise HTTPException(
+            status_code=403, detail="This conversation can't be deleted here."
+        )
     titles = dict(getattr(agent, "thread_titles", None) or {})
     titles.pop(memory_id, None)
     # Leave the list first, so a failure below never shows a half-deleted
@@ -2538,6 +2578,14 @@ async def agent_playground_compact(request: Request, agent_id: str):
     memory_id = str(form.get("memory_id", "")).strip() or None
 
     from ...memagent import MemAgent
+    from ..guest import before_turn, check_memory_id
+
+    if _guest() is not None:
+        stored = await run_in_threadpool(_state["provider"].retrieve_memagent, agent_id)
+        if not stored:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        check_memory_id(stored, memory_id)
+        before_turn()
 
     try:
         agent_instance = await run_in_threadpool(

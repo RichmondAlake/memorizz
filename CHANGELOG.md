@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.17.32 — 2026-12-05
+
+### Added
+
+- **Guests of one agent's playground.** A UI extension can sign a browser in
+  as a guest of one agent (`UIExtension(guest_scope=...)`, returning a
+  `memorizz.ui.guest.GuestScope`). The guest gets the real playground for
+  that agent: chat, its conversations (new, rename, delete) and the
+  inspector. Everything else is off with the scope's note, and the server
+  refuses it even when the browser also holds the host's login:
+  - other agents, other pages, and the sidebar's other entries;
+  - changing the agent, its model or instruction for a turn, a harness, or
+    the console's default sandbox, browser and internet providers;
+  - another agent's conversation, even one named under a new id;
+  - the store's location in the page header.
+  Traces and context are shown redacted, and each model call the guest asks
+  for goes through the scope's `before_turn` (a rate limit).
+
 ## 0.17.31 — 2026-12-05
 
 ### Added

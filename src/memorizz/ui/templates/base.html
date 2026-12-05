@@ -40,11 +40,11 @@
     </script>
     <link rel="stylesheet" href="/static/css/styles.css?v=48">
     {% block head %}{% endblock %}
-    <link rel="stylesheet" href="/static/css/console.css?v=37">
+    <link rel="stylesheet" href="/static/css/console.css?v=38">
     <link rel="stylesheet" href="/static/css/components/dialogs.css?v=4">
     <link rel="stylesheet" href="/static/css/shell.css?v=13">
 </head>
-<body{% block body_attrs %}{% endblock %}{% if ui_conn.read_only %} data-read-only="true" data-read-only-tooltip="{{ ui_conn.read_only_tooltip }}" data-read-only-allow="{{ ui_conn.allowed_posts|join(' ') }}"{% endif %}>
+<body{% block body_attrs %}{% endblock %}{% if ui_conn.read_only %} data-read-only="true" data-read-only-tooltip="{{ ui_conn.read_only_tooltip }}" data-read-only-allow="{{ ui_conn.allowed_posts|join(' ') }}"{% endif %}{% if ui_conn.guest %} data-guest="true" data-guest-pages="{{ ui_conn.guest.pages|join(' ') }}"{% endif %}>
     <script>if (document.documentElement.classList.contains('theme-light')) document.body.classList.add('theme-light');</script>
     <a class="skip-link" href="#main-content">Skip to content</a>
     {% block body %}
@@ -76,7 +76,7 @@
     {%- if ui_conn.read_only -%}
     <span class="ui-ro-badge" title="{{ ui_conn.read_only_tooltip }}">
         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-        Read-only
+        {{ ui_conn.guest.label if ui_conn.guest else 'Read-only' }}
     </span>
     {%- endif -%}
     {%- endmacro %}
@@ -85,9 +85,9 @@
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg>
         </button>
         <a href="/playground" class="mobile-topbar-logo">Memorizz</a>
-        <button type="button" class="mobile-nav-toggle mobile-search-btn" data-cmdk-open aria-haspopup="dialog" aria-label="Search pages, agents and actions">
+        {% if not ui_conn.guest %}<button type="button" class="mobile-nav-toggle mobile-search-btn" data-cmdk-open aria-haspopup="dialog" aria-label="Search pages, agents and actions">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        </button>
+        </button>{% endif %}
         {% if not ui_conn.restricted %}<button type="button" class="mobile-nav-toggle inbox-btn" data-inbox-open aria-haspopup="dialog" aria-expanded="false" aria-label="Waiting for you" title="Waiting for you">
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
                         <span class="inbox-count" hidden></span>
@@ -546,14 +546,16 @@
                     {% set store_tag = 'button' if ui_conn.href else 'span' %}
                     <{{ store_tag }} class="status-text"{% if ui_conn.href %} type="button" data-store-switch aria-haspopup="dialog" aria-expanded="false" title="Switch store"{% endif %}>
                         <span class="status-text-name">{{ ui_conn.label if ui_conn.connected else (provider_type|title) }}{% if ui_conn.href %}<svg class="status-text-caret" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 10 4-4 4 4"/><path d="m8 14 4 4 4-4"/></svg>{% endif %}</span>
-                        <span class="status-text-state">{{ 'Connected' if ui_conn.connected else 'Not connected' }}{% if ui_conn.read_only %} · read-only{% endif %}</span>
+                        <span class="status-text-state">{% if ui_conn.guest %}{{ ui_conn.guest.label }}{% else %}{{ 'Connected' if ui_conn.connected else 'Not connected' }}{% if ui_conn.read_only %} · read-only{% endif %}{% endif %}</span>
                     </{{ store_tag }}>
                     <button type="button" class="sidebar-icon-btn theme-toggle" id="theme-toggle-btn" aria-label="Switch to light theme" title="Switch theme (Ctrl/⌘ + Shift + L)">
                         <span class="theme-toggle-icon" id="theme-toggle-icon" aria-hidden="true"></span>
                     </button>
-                    <a href="/disconnect" class="sidebar-icon-btn disconnect-btn" id="disconnect-btn" aria-label="Disconnect from this memory provider" title="Disconnect">
+                    {% if ui_conn.guest %}{% if ui_conn.guest.exit_href %}<a href="{{ ui_conn.guest.exit_href }}" class="sidebar-icon-btn disconnect-btn" id="guest-sign-out" data-guest-exit aria-label="Sign out of the {{ ui_conn.guest.label|lower }}" title="Sign out">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
-                    </a>
+                    </a>{% endif %}{% else %}<a href="/disconnect" class="sidebar-icon-btn disconnect-btn" id="disconnect-btn" aria-label="Disconnect from this memory provider" title="Disconnect">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+                    </a>{% endif %}
                 </div>
             </div>
         </aside>
@@ -590,11 +592,11 @@
                     </ol>
                 </nav>
                 {% endif %}
-                <button type="button" class="cmdk-trigger" data-cmdk-open aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K">
+                {% if not ui_conn.guest %}<button type="button" class="cmdk-trigger" data-cmdk-open aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K">
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
                     <span class="cmdk-trigger-text">Search pages, agents and actions</span>
                     <kbd class="cmdk-trigger-kbd" id="cmdk-trigger-kbd">Ctrl K</kbd>
-                </button>
+                </button>{% endif %}
                 <div class="ui-context ui-context--bar" role="group" aria-label="Connection">{{ connection_chip() }}</div>
                 <div class="app-bar-actions">
 {% if not ui_conn.restricted %}<button type="button" class="app-bar-btn inbox-btn" data-inbox-open aria-haspopup="dialog" aria-expanded="false" aria-label="Waiting for you" title="Waiting for you">
@@ -608,6 +610,7 @@
                         <span class="profile-initials" data-profile-initials hidden></span>
                         <svg class="profile-glyph" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
                     </button>{% endif %}
+                    {% if ui_conn.guest and ui_conn.guest.exit_href %}<a class="btn btn-sm guest-exit" href="{{ ui_conn.guest.exit_href }}" data-guest-exit>Sign out</a>{% endif %}
                     <a class="app-bar-btn" href="https://richmondalake.github.io/memorizz" target="_blank" rel="noopener" aria-label="Documentation (opens in a new tab)" title="Documentation">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.2-2.5 3.8"/><path d="M12 17.2h.01"/></svg>
                     </a>
@@ -661,7 +664,7 @@
 
     <script src="/static/js/page-dialogs.js?v=3" defer></script>
     <script src="/static/js/select.js?v=2" defer></script>
-    <script src="/static/js/app.js?v=30" defer></script>
+    <script src="/static/js/app.js?v=32" defer></script>
     <script src="/static/js/monitor.js?v=3" defer></script>
     <script src="/static/js/shell-menus.js?v=3" defer></script>
     {% block scripts %}{% endblock %}

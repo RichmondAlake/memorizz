@@ -29,8 +29,13 @@ Open [01_build_and_publish.ipynb](01_build_and_publish.ipynb) and run cells top 
 Your workshop key opens your agent, and only yours: each key is bound to the
 one agent it published.
 
-- **In the browser**, open `https://platform.memorizz.dev/simuground/mine`,
-  paste your key, talk to your agent in private and see who it met.
+- **In the browser**, open `https://platform.memorizz.dev/simuground/mine` and
+  paste your key. It opens your agent's playground, the same one the MemoRizz
+  UI has: chat with it in private, start new conversations, and look at its
+  context, memory, traces and prompt cache. Its conversation of its time in
+  the Simuground is there as **In the Simuground**. Changing the agent, its
+  model or its tools is off in the workshop (publish again for that), and
+  **Sign out** ends the sign-in.
 - **In the notebook**:
 
 ```python

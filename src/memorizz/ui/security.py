@@ -58,7 +58,11 @@ _REDACTION = RedactionPolicy(
 
 
 def ui_read_only() -> bool:
-    return env_bool("MEMORIZZ_UI_READ_ONLY", False)
+    """Whether changes are off: for the whole UI, or for this request's guest
+    (who changes only what ``memorizz.ui.guest`` lets through)."""
+    from .guest import guest
+
+    return env_bool("MEMORIZZ_UI_READ_ONLY", False) or guest() is not None
 
 
 class ReadOnlyProviderProxy:
@@ -276,6 +280,12 @@ class UIAccessController:
 
 
 def trace_content_mode() -> str:
+    from .guest import guest
+
+    if guest() is not None:
+        # A guest reads their own agent's context, with credentials and
+        # personal identifiers masked.
+        return "redacted"
     if not current_principal.get().allows("trace.reveal"):
         return "metadata"
     configured = os.getenv("MEMORIZZ_UI_TRACE_CONTENT_MODE", "").strip().lower()

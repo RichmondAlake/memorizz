@@ -1090,9 +1090,39 @@ def create_app(
                 headers={"Cache-Control": "no-store, max-age=0"},
             )
 
+        # A guest of one agent's playground (an extension's own sign-in, such
+        # as a workshop key) reaches that playground and nothing else, even
+        # with the host's login in the same browser.
+        guest_scope = None
+        if not public_path:
+            for resolve in getattr(app.state, "extension_guest_scopes", ()):
+                try:
+                    guest_scope = resolve(request)
+                except Exception as exc:
+                    logger.debug("Guest sign-in check failed: %s", exc)
+                    guest_scope = None
+                if guest_scope is not None:
+                    break
+        if guest_scope is not None:
+            from .guest import allows as guest_allows
+
+            if not guest_allows(
+                guest_scope, request.method, path, request.query_params
+            ):
+                if (
+                    request.method.upper() in _SAFE_METHODS
+                    and "text/html" in request.headers.get("accept", "")
+                ):
+                    return RedirectResponse(url=guest_scope.home, status_code=303)
+                return JSONResponse(
+                    {"detail": guest_scope.tooltip},
+                    status_code=403,
+                    headers={"Cache-Control": "no-store, max-age=0"},
+                )
         if (
             access.enabled
             and not public_path
+            and guest_scope is None
             and not access.request_is_authenticated(request)
         ):
             accepts_html = "text/html" in request.headers.get("accept", "")
@@ -1140,6 +1170,12 @@ def create_app(
         ):
             return denied("This Memorizz UI is running in read-only mode")
         principal = access.principal_for_request(request)
+        if guest_scope is not None:
+            # Only what the guest's own agent holds, and never the host's
+            # standing: the routes it reaches were checked above.
+            from .trace_access import TracePrincipal
+
+            principal = TracePrincipal(principal_id=guest_scope.actor, role="viewer")
         if principal is not None and path.startswith("/traces"):
             from dataclasses import replace
 
@@ -1163,7 +1199,12 @@ def create_app(
                     updates["user_bound"] = True
             if updates:
                 principal = replace(principal, **updates)
-        if principal is not None and principal.restricted and not public_path:
+        if (
+            principal is not None
+            and principal.restricted
+            and not public_path
+            and guest_scope is None
+        ):
             allowed_posts = {
                 "/traces/account/resolve",
                 "/traces/reveal",
@@ -1175,6 +1216,9 @@ def create_app(
             ):
                 return denied("This account is restricted to trace inspection")
         token = current_principal.set(principal) if principal is not None else None
+        from .guest import current_guest
+
+        guest_token = current_guest.set(guest_scope)
         from ..memory_history import enable_memory_history, memory_change_context
 
         if _state.get("provider") is not None and not read_only_mode:
@@ -1196,6 +1240,7 @@ def create_app(
                     request, "trace_access_denied", content_mode="metadata"
                 )
         finally:
+            current_guest.reset(guest_token)
             if token is not None:
                 current_principal.reset(token)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")

@@ -2,7 +2,7 @@
 
 {% block title %}Playground - {{ (agent.name or (agent.persona.name if agent.persona and agent.persona.name else 'Agent')) if agent else 'Agent' }} - Memorizz{% endblock %}
 
-{% block body_attrs %} class="page-playground" data-sidebar-scope="playground" data-sidebar-default="collapsed"{% endblock %}
+{% block body_attrs %} class="page-playground" data-sidebar-scope="playground" data-sidebar-default="collapsed"{% if guest_mode %} data-read-only-keep="#pg-query, #pg-send-btn, #compact-context-btn, [data-thread-action]"{% endif %}{% endblock %}
 
 {% block head %}
 <link rel="stylesheet" href="/static/css/playground.css?v=44">
@@ -17,7 +17,7 @@
 <script src="/static/js/routing-form.js?v=1"></script>
 <script src="/static/js/playground-call.js?v=1" defer></script>
 <script src="/static/js/local-models.js?v=1"></script>
-<script src="/static/js/playground-timers.js?v=1" defer></script>
+<script src="/static/js/playground-timers.js?v=2" defer></script>
 <script src="/static/js/playground-prospection.js?v=5" defer></script>
 <script src="/static/js/playground-traces.js?v=1" defer></script>
 <script src="/static/js/playground-displays.js?v=7"></script>
@@ -428,7 +428,7 @@
                         <span>Compact context</span>
                     </button>
                     <label class="auto-compact-control" for="auto-compact-at">Auto-compact at
-                        <select id="auto-compact-at" data-available="{{ 'true' if token_stats.compaction_available else 'false' }}">
+                        <select id="auto-compact-at" data-available="{{ 'true' if token_stats.compaction_available else 'false' }}"{% if ui_read_only %} disabled title="{{ ui_connection().read_only_tooltip }}"{% endif %}>
                             <option value="0" {% if not token_stats.compact_at %}selected{% endif %}>Off</option>
                             {% for value in [30, 40, 50, 60, 70, 80] %}<option value="{{ value }}" {% if token_stats.compact_at == value %}selected{% endif %}>{{ value }}%</option>{% endfor %}
                         </select>

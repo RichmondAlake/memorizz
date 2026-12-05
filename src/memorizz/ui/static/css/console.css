@@ -2436,7 +2436,7 @@ body.page-playground .ui-context--bar {
 
 /* Controls that would change data, while the UI is read-only. */
 body[data-read-only="true"] .ro-blocked,
-body[data-read-only="true"] [data-mutates]:not(form) {
+body[data-read-only="true"] [data-mutates]:not(form):not(.ro-kept) {
     cursor: not-allowed;
     opacity: 0.5;
 }

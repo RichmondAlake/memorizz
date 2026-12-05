@@ -637,12 +637,38 @@ def connection_header() -> Dict[str, Any]:
     Accounts restricted to trace inspection see the provider only: no host,
     user or path, and no link to the connect page they cannot open.
     """
+    from .guest import allowed_writes, guest
     from .trace_access import current_principal
 
     provider_type = _state.get("provider_type")
     connected = _state.get("provider") is not None and bool(provider_type)
     label = PROVIDER_LABELS.get(str(provider_type), str(provider_type or ""))
-    restricted = current_principal.get().restricted
+    scope = guest()
+    restricted = current_principal.get().restricted or scope is not None
+    if scope is not None:
+        # A guest of one playground: no host, user or path, no store switch,
+        # and every control but theirs off with the scope's note.
+        return {
+            "connected": connected,
+            "provider_type": provider_type,
+            "label": label,
+            "target": "",
+            "title": label,
+            "href": None,
+            "opens": None,
+            "restricted": True,
+            "read_only": True,
+            "read_only_tooltip": scope.tooltip,
+            "embedding_warning": None,
+            "allowed_posts": allowed_writes(scope),
+            "guest": {
+                "label": scope.label,
+                "agent_id": scope.agent_id,
+                "home": scope.home,
+                "exit_href": scope.exit_href,
+                "pages": [scope.home, *scope.pages],
+            },
+        }
     target, title = (
         connection_target(provider_type, _state.get("connection_info") or {})
         if connected and not restricted
@@ -684,6 +710,7 @@ def connection_header() -> Dict[str, Any]:
                 else set()
             )
         ),
+        "guest": None,
     }
 
 

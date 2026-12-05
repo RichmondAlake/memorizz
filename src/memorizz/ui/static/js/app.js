@@ -662,6 +662,7 @@ function initializeCommandPalette() {
         trigger.addEventListener("click", open);
     });
     document.addEventListener("keydown", function(event) {
+        if (document.body.dataset.guest === "true") return;
         // ⌘K on a Mac (Ctrl K there deletes to the end of a line), Ctrl K elsewhere.
         const modifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
         if (modifier && !event.shiftKey && !event.altKey && event.key && event.key.toLowerCase() === "k") {
@@ -1133,7 +1134,7 @@ function initializeBenchmarkMonitor({ body, storage, storageKeys }) {
     }
 
     async function discoverActiveRun() {
-        if (isEvalgroundPage || state.runId) {
+        if (isEvalgroundPage || state.runId || document.body.dataset.guest === "true") {
             return;
         }
         try {
@@ -1456,6 +1457,12 @@ if (document.readyState === "loading") {
  * GET forms (filters, search) keep working. Content rendered later (tables,
  * dialogs) is covered by a MutationObserver. Page scripts can ask
  * window.MemorizzReadOnly.active before sending a change.
+ *
+ * A guest of one agent's playground (body[data-guest]) is read-only too, with
+ * a few writes allowed (data-read-only-allow; an entry ending in "*" is a
+ * prefix). The page names the controls that send them in
+ * body[data-read-only-keep], a selector, and those stay on. Links to pages the
+ * guest cannot open (anything outside data-guest-pages) are off as well.
  */
 function initReadOnlyGuard() {
     const body = document.body;
@@ -1481,15 +1488,66 @@ function initReadOnlyGuard() {
     window.MemorizzReadOnly = { active, tooltip, notify };
     if (!active) return;
 
-    const allowed = new Set((body.dataset.readOnlyAllow || "").split(/\s+/).filter(Boolean));
+    const allowEntries = (body.dataset.readOnlyAllow || "").split(/\s+/).filter(Boolean);
+    const allowed = {
+        has(path) {
+            return allowEntries.some((entry) => entry.endsWith("*") ? path.startsWith(entry.slice(0, -1)) : path === entry);
+        },
+    };
     const ACTIONS = "[data-mutates], .btn-danger, .hx-btn-delete, .is-danger";
+    const keep = (body.dataset.readOnlyKeep || "").trim();
+    const isGuest = body.dataset.guest === "true";
+    const guestPages = new Set((body.dataset.guestPages || "").split(/\s+/).filter(Boolean));
+
+    function kept(element) {
+        if (!keep) return false;
+        try {
+            return Boolean(element.closest(keep));
+        } catch (_) {
+            return false;
+        }
+    }
+
+    // A same-site page a guest cannot open: their own playground (any of its
+    // conversations), the pages the sign-in lists, and nothing else.
+    function closedToGuest(element) {
+        if (!isGuest || element.closest("[data-guest-exit]")) return false;
+        const target = element.getAttribute("data-nav-href") || element.getAttribute("href");
+        if (!target || target.startsWith("#") || /^(mailto|tel|javascript):/i.test(target)) return false;
+        let url = null;
+        try {
+            url = new URL(target, window.location.href);
+        } catch (_) {
+            return false;
+        }
+        if (url.origin !== window.location.origin) return false;
+        if (url.pathname === window.location.pathname && url.hash && !url.search) return false;
+        return !guestPages.has(url.pathname) && !url.pathname.startsWith("/static/");
+    }
 
     // A change sent by a page script whose control isn't marked: stop it here
     // with the note, as the server would refuse it, rather than after a round
     // trip that reads as a failure.
     const send = window.fetch.bind(window);
+    // Console-wide reads the shell and page make for the host, which a guest
+    // is refused anyway: answered here, without a request.
+    const GUEST_SKIPS = new Set(["/api/timers", "/api/budget", "/api/inbox", "/api/local-stores", "/api/agents", "/api/mcp/catalog", "/evalground/runs/active"]);
     window.fetch = (resource, init) => {
         const method = String((init && init.method) || (resource && resource.method) || "GET").toUpperCase();
+        if (isGuest && ["GET", "HEAD"].includes(method)) {
+            let target = null;
+            try {
+                target = new URL(typeof resource === "string" ? resource : resource.url, window.location.href);
+            } catch (_) {
+                target = null;
+            }
+            if (target && target.origin === window.location.origin && GUEST_SKIPS.has(target.pathname)) {
+                return Promise.resolve(new Response(JSON.stringify({ detail: tooltip }), {
+                    status: 403,
+                    headers: { "Content-Type": "application/json" },
+                }));
+            }
+        }
         if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
             let url = null;
             try {
@@ -1523,6 +1581,10 @@ function initReadOnlyGuard() {
     }
 
     function block(element) {
+        if (kept(element)) {
+            element.classList.add("ro-kept");
+            return;
+        }
         if (element.classList.contains("ro-blocked")) return;
         element.classList.add("ro-blocked");
         element.setAttribute("aria-disabled", "true");
@@ -1552,6 +1614,11 @@ function initReadOnlyGuard() {
             if (!element.matches("[data-mutates]") && element.closest("dialog")) return;
             block(element);
         });
+        if (isGuest) {
+            scope.querySelectorAll("a[href], [data-nav-href]").forEach((element) => {
+                if (closedToGuest(element)) block(element);
+            });
+        }
     }
 
     function stop(event) {
@@ -1564,7 +1631,7 @@ function initReadOnlyGuard() {
         if (event.target instanceof Element && event.target.closest(".ro-blocked")) stop(event);
     }, true);
     document.addEventListener("submit", (event) => {
-        if (isWriteForm(event.target)) stop(event);
+        if (isWriteForm(event.target) && !kept(event.target)) stop(event);
     }, true);
     document.addEventListener("keydown", (event) => {
         if (event.key !== "Enter" && event.key !== " ") return;

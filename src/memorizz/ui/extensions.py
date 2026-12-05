@@ -52,6 +52,11 @@ class UIExtension:
     #: a scoped publish key). They bypass the UI login cookie and browser Origin
     #: check, and are responsible for rejecting unauthorised callers.
     self_authenticated_paths: Sequence[str] = ()
+    #: Signs a browser in as a guest of one agent's playground: called with
+    #: each request, returns a ``memorizz.ui.guest.GuestScope`` for a guest
+    #: (from the extension's own sign-in cookie) or None. A guest reaches only
+    #: what ``memorizz.ui.guest.allows`` lets through, whatever else they hold.
+    guest_scope: Optional[Callable[[Any], Any]] = None
     #: Shown as a small tag beside the label, e.g. "Preview".
     badge: Optional[str] = None
     extra: dict = field(default_factory=dict)
@@ -137,6 +142,11 @@ def install(app: Any, templates: Any) -> List[UIExtension]:
         for extension in installed
         for path in (extension.self_authenticated_paths or ())
         if str(path).strip().startswith("/")
+    )
+    app.state.extension_guest_scopes = tuple(
+        extension.guest_scope
+        for extension in installed
+        if callable(extension.guest_scope)
     )
     if installed:
         from . import activity

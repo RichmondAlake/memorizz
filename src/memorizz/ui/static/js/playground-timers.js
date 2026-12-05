@@ -106,7 +106,8 @@
     }
 
     async function refresh() {
-        if (refreshing) return;
+        // Timers are the console's; a guest of one playground has none.
+        if (refreshing || document.body.dataset.guest === 'true') return;
         refreshing = true;
         try {
             const response = await fetch('/api/timers', {cache: 'no-store'});
