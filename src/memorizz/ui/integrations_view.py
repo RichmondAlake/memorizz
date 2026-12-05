@@ -1,6 +1,6 @@
 """Shape data for the integration and configuration monitor pages.
 
-MCP connections, Vercel skills and Settings each open with a summary tape and,
+Connectors, Vercel skills and Settings each open with a summary tape and,
 for MCP, a server grid. The shaping lives here so it stays pure and tested:
 routes gather raw inputs (server configs, connection status, the MCP audit
 log, the last tool list each server returned, settings sections) and templates
@@ -29,6 +29,7 @@ TRANSPORT_LABELS = {
     "streamable_http": "Streamable HTTP",
     "sse": "SSE",
     "stdio": "stdio",
+    "builtin": "Built in",
 }
 AUTH_LABELS = {"none": "None", "oauth": "OAuth", "bearer": "Bearer token"}
 
@@ -144,6 +145,8 @@ def server_endpoint(server: Dict[str, Any]) -> str:
     """The URL, or the stdio command line, that identifies a server."""
     if server.get("url"):
         return str(server["url"])
+    if server.get("builtin"):
+        return f"built-in: {server['builtin']}"
     parts = [server.get("command")] + list(server.get("args") or [])
     return " ".join(str(part) for part in parts if part)
 
@@ -250,14 +253,14 @@ def _server_state(
     return "unchecked"
 
 
-def _client_preset(url: Any) -> Optional[Dict[str, Any]]:
-    """The built-in preset for ``url`` when that provider needs an OAuth client."""
+def _client_preset(server: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The built-in preset ``server`` came from, when it needs an OAuth client."""
     from ..mcp import catalog
 
-    for preset in catalog.presets():
-        if preset["needs_client"] and str(url or "").rstrip("/") == preset["url"]:
-            return preset
-    return None
+    found = catalog.preset_for(server)
+    if not found or not found[1]["needs_client"]:
+        return None
+    return next(row for row in catalog.presets() if row["key"] == found[0])
 
 
 def build_mcp_view(
@@ -347,7 +350,7 @@ def build_mcp_view(
         auth_type = (server.get("auth") or {}).get("type") or "none"
         transport = server.get("transport") or "stdio"
         client_preset = (
-            _client_preset(server.get("url"))
+            _client_preset(server)
             if auth_type == "oauth" and not (server.get("auth") or {}).get("client_id")
             else None
         )

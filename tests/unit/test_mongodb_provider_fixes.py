@@ -593,3 +593,43 @@ def test_agent_wide_knowledge_is_shared_but_personal_stores_stay_exact(provider)
     assert provider._knowledge_base_search_filter({"user_id": "alice"}) == {
         "user_id": {"$in": ["alice", None]}
     }
+
+
+class _NoTruthCollection:
+    """Like a real pymongo Collection: ``bool()`` raises (mongomock's doesn't)."""
+
+    def __init__(self):
+        self.index_names = []
+        self.deleted = []
+
+    def __bool__(self):
+        raise NotImplementedError(
+            "Collection objects do not implement truth value testing or bool()."
+        )
+
+    def create_index(self, fields, name=None, **options):
+        self.index_names.append(name)
+
+    def delete_many(self, query):
+        self.deleted.append(query)
+
+
+def test_prospects_collection_is_found_without_a_truth_test_on_a_real_collection():
+    # 0.17.31 preflight: a real MongoDB refused to start, because the prospects
+    # index setup wrote ``collection or ...`` and pymongo raises on bool().
+    provider = MongoDBProvider.__new__(MongoDBProvider)
+    for attribute in (
+        "tool_log_collection",
+        "conversation_memory_collection",
+        "shared_memory_collection",
+        "entity_memory_collection",
+        "summaries_collection",
+        "semantic_cache_collection",
+        "prospects_collection",
+    ):
+        setattr(provider, attribute, _NoTruthCollection())
+
+    assert provider._prospects_collection_or_none() is provider.prospects_collection
+    provider._ensure_btree_indexes()
+
+    assert provider.prospects_collection.index_names

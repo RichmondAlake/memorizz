@@ -18,6 +18,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -630,6 +631,7 @@ def _build_agent_form_data(agent: Any) -> Dict[str, Any]:
         "tool_access": getattr(agent, "tool_access", None) or "private",
         "semantic_cache": bool(getattr(agent, "semantic_cache", False)),
         **_voice_form_values(agent),
+        **_prospection_form_values(agent),
         **_observability_form_values(agent),
         "tool_cache": bool(getattr(agent, "tool_cache_config", None)),
         "continual_learning": bool(getattr(agent, "continual_learning", False)),
@@ -1504,6 +1506,116 @@ def _persona_learning_value(
     return PersonaLearningConfig.from_value(value).to_dict()
 
 
+def _prospection_form_values(agent: Any) -> Dict[str, Any]:
+    """Template values for the Prospection section on agent_form.html."""
+    from ...prospection import ProspectionPolicy
+
+    raw = getattr(agent, "prospection", None)
+    if raw is None:
+        raw = getattr(agent, "proactive", None)
+    try:
+        policy = ProspectionPolicy.from_value(raw)
+    except ValueError:
+        policy = ProspectionPolicy.off()
+    return {
+        "prospection_enabled": policy.enabled,
+        "prospection_level": policy.level if policy.enabled else "off",
+        "prospection_tick_mode": policy.tick_mode,
+        "prospection_clock_interval_minutes": policy.clock_interval_minutes,
+        "prospection_token_budget_per_day": policy.token_budget_per_day,
+        "prospection_adaptive_budget": policy.adaptive_budget,
+        "prospection_min_score": policy.min_score,
+        "prospection_top_k_to_main_thread": policy.top_k_to_main_thread,
+        "prospection_default_expiry_hours": policy.default_expiry_hours,
+        "prospection_shadow": policy.shadow,
+        "prospection_surface_to_main_thread": policy.surface_to_main_thread,
+        "prospection_scan": bool(policy.scan_tools),
+        "prospection_allow_external_actions": policy.allow_external_actions,
+        "prospection_predict": policy.predict,
+    }
+
+
+def _prospection_value(
+    prospection_form: str,
+    level: Optional[str],
+    tick_mode: Optional[str],
+    clock_interval_minutes: Optional[str],
+    token_budget_per_day: Optional[str],
+    adaptive_budget: Optional[str],
+    min_score: Optional[str],
+    top_k_to_main_thread: Optional[str],
+    default_expiry_hours: Optional[str],
+    shadow: Optional[str],
+    surface_to_main_thread: Optional[str],
+    scan: Optional[str],
+    allow_external_actions: Optional[str],
+    predict: Optional[str],
+    existing: Any = None,
+) -> Optional[Dict[str, Any]]:
+    from ...prospection import ProspectionPolicy
+
+    if not prospection_form:
+        if existing is None:
+            return None
+        try:
+            p = ProspectionPolicy.from_value(existing)
+            return p.to_dict() if p.enabled else None
+        except ValueError:
+            return None
+
+    chosen_level = _to_text(level).strip().lower() or "off"
+    if chosen_level in ("off", "none", "false"):
+        return None
+    settings: Dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+    settings.pop("auto_run_max_risk_tier", None)
+    settings.pop("scan_interval_seconds", None)
+    settings["enabled"] = True
+    settings["level"] = "high" if chosen_level == "ultra" else chosen_level
+    if chosen_level == "ultra":
+        settings["predict"] = True
+    else:
+        settings["predict"] = _parse_bool(predict)
+    chosen_tick = _to_text(tick_mode).strip().lower()
+    if chosen_tick in ("event", "clock", "async"):
+        settings["tick_mode"] = chosen_tick
+    try:
+        interval = int(_to_text(clock_interval_minutes).strip())
+        if interval >= 1:
+            settings["clock_interval_minutes"] = interval
+    except ValueError:
+        pass
+    try:
+        budget = int(_to_text(token_budget_per_day).strip())
+        if budget >= 0:
+            settings["token_budget_per_day"] = budget
+    except ValueError:
+        pass
+    try:
+        score = float(_to_text(min_score).strip())
+        if 0.0 <= score <= 1.0:
+            settings["min_score"] = score
+    except ValueError:
+        pass
+    try:
+        top_k = int(_to_text(top_k_to_main_thread).strip())
+        if top_k >= 0:
+            settings["top_k_to_main_thread"] = top_k
+    except ValueError:
+        pass
+    try:
+        expiry = int(_to_text(default_expiry_hours).strip())
+        if expiry >= 1:
+            settings["default_expiry_hours"] = expiry
+    except ValueError:
+        pass
+    settings["adaptive_budget"] = _parse_bool(adaptive_budget)
+    settings["shadow"] = _parse_bool(shadow)
+    settings["surface_to_main_thread"] = _parse_bool(surface_to_main_thread)
+    settings["scan_tools"] = ("*",) if _parse_bool(scan) else ()
+    settings["allow_external_actions"] = _parse_bool(allow_external_actions)
+    return ProspectionPolicy.from_value(settings).to_dict()
+
+
 def _memory_consolidation_value(
     enabled: Optional[str],
     every_n_turns: Optional[str],
@@ -1960,20 +2072,19 @@ def _attach_template_servers(
 
 
 def _agent_mcp_presets(agent_id: str) -> Tuple[str, ...]:
-    """The built-in presets an agent's MCP servers were made from, matched by
-    URL. Their sign-ins and any other server stay with the agent."""
+    """The built-in presets an agent's MCP servers were made from. A new agent
+    made from it uses the same connectors, so their sign-ins carry over."""
     from ...mcp import catalog as mcp_catalog
 
-    by_url = {preset["url"]: key for key, preset in mcp_catalog.PRESETS.items()}
     try:
         agent = _state["provider"].retrieve_memagent(agent_id)
     except Exception:
         return ()
     found: List[str] = []
     for server in getattr(agent, "mcp_servers", None) or []:
-        key = by_url.get(server.get("url")) if isinstance(server, dict) else None
-        if key and key not in found:
-            found.append(key)
+        match = mcp_catalog.preset_for(server) if isinstance(server, dict) else None
+        if match and match[0] not in found:
+            found.append(match[0])
     return tuple(found)
 
 
@@ -2051,7 +2162,7 @@ async def agent_create_from_template(
     google_client_secret: str = Form(""),
 ):
     """Create an agent from a template, attach its MCP servers, then open
-    MCP connections so the user can sign in to each one."""
+    Connectors so the user can sign in to each one."""
     if not _state["provider"]:
         return RedirectResponse(url="/connect", status_code=302)
 
@@ -2113,7 +2224,7 @@ async def agent_create_from_template(
         request, agent_id, template, google_client_id, google_client_secret
     )
     return RedirectResponse(
-        url=f"/mcp?agent_id={quote(agent_id)}&created={quote(template.key)}",
+        url=f"/connectors?agent_id={quote(agent_id)}&created={quote(template.key)}",
         status_code=303,
     )
 
@@ -2228,6 +2339,20 @@ async def agent_create_submit(
     voice: Optional[str] = Form(None),
     voice_provider: Optional[str] = Form(None),
     voice_name: Optional[str] = Form(None),
+    prospection_form: str = Form(""),
+    prospection_level: Optional[str] = Form(None),
+    prospection_tick_mode: Optional[str] = Form(None),
+    prospection_clock_interval_minutes: Optional[str] = Form(None),
+    prospection_token_budget_per_day: Optional[str] = Form(None),
+    prospection_adaptive_budget: Optional[str] = Form(None),
+    prospection_min_score: Optional[str] = Form(None),
+    prospection_top_k_to_main_thread: Optional[str] = Form(None),
+    prospection_default_expiry_hours: Optional[str] = Form(None),
+    prospection_shadow: Optional[str] = Form(None),
+    prospection_surface_to_main_thread: Optional[str] = Form(None),
+    prospection_scan: Optional[str] = Form(None),
+    prospection_allow_external_actions: Optional[str] = Form(None),
+    prospection_predict: Optional[str] = Form(None),
     observability_form: str = Form(""),
     observability: Optional[str] = Form(None),
     observability_provider: Optional[str] = Form(None),
@@ -2281,7 +2406,7 @@ async def agent_create_submit(
     """Create a new agent using the configured memory provider.
 
     A form filled from a template with MCP connections attaches them, then
-    opens MCP connections to sign in to each one."""
+    opens Connectors to sign in to each one."""
     if not _state["provider"]:
         return RedirectResponse(url="/connect", status_code=302)
 
@@ -2326,6 +2451,22 @@ async def agent_create_submit(
         persona_learning, persona_learning_every_n_turns, persona_learning_auto_apply
     )
     voice_enabled, voice_config_value = _voice_value(voice, voice_provider, voice_name)
+    prospection_value = _prospection_value(
+        prospection_form,
+        prospection_level,
+        prospection_tick_mode,
+        prospection_clock_interval_minutes,
+        prospection_token_budget_per_day,
+        prospection_adaptive_budget,
+        prospection_min_score,
+        prospection_top_k_to_main_thread,
+        prospection_default_expiry_hours,
+        prospection_shadow,
+        prospection_surface_to_main_thread,
+        prospection_scan,
+        prospection_allow_external_actions,
+        prospection_predict,
+    )
     observability_enabled, observability_config_value = _observability_value(
         observability_form,
         observability,
@@ -2453,6 +2594,7 @@ async def agent_create_submit(
         "voice": voice_enabled,
         "voice_provider": (voice_config_value or {}).get("provider") or "livekit",
         "voice_name": (voice_config_value or {}).get("voice") or "",
+        **_prospection_form_values(SimpleNamespace(prospection=prospection_value)),
         "observability": observability_enabled,
         "observability_provider": (observability_config_value or {}).get("provider")
         or "memorizz",
@@ -2593,6 +2735,8 @@ async def agent_create_submit(
         background_llm_config=background_llm_config_value,
         memory_consolidation=memory_consolidation_value,
         persona_learning=persona_learning_value,
+        prospection=prospection_value,
+        proactive=None,
         voice=voice_enabled,
         voice_config=voice_config_value,
         observability=observability_enabled,
@@ -2633,7 +2777,7 @@ async def agent_create_submit(
             request, agent_id, template, google_client_id, google_client_secret
         )
         return RedirectResponse(
-            url=f"/mcp?agent_id={quote(agent_id)}&created={quote(template.key)}",
+            url=f"/connectors?agent_id={quote(agent_id)}&created={quote(template.key)}",
             status_code=303,
         )
     return RedirectResponse(url=f"/agents/{agent_id}/playground", status_code=302)
@@ -2690,6 +2834,20 @@ async def agent_edit_submit(
     voice: Optional[str] = Form(None),
     voice_provider: Optional[str] = Form(None),
     voice_name: Optional[str] = Form(None),
+    prospection_form: str = Form(""),
+    prospection_level: Optional[str] = Form(None),
+    prospection_tick_mode: Optional[str] = Form(None),
+    prospection_clock_interval_minutes: Optional[str] = Form(None),
+    prospection_token_budget_per_day: Optional[str] = Form(None),
+    prospection_adaptive_budget: Optional[str] = Form(None),
+    prospection_min_score: Optional[str] = Form(None),
+    prospection_top_k_to_main_thread: Optional[str] = Form(None),
+    prospection_default_expiry_hours: Optional[str] = Form(None),
+    prospection_shadow: Optional[str] = Form(None),
+    prospection_surface_to_main_thread: Optional[str] = Form(None),
+    prospection_scan: Optional[str] = Form(None),
+    prospection_allow_external_actions: Optional[str] = Form(None),
+    prospection_predict: Optional[str] = Form(None),
     observability_form: str = Form(""),
     observability: Optional[str] = Form(None),
     observability_provider: Optional[str] = Form(None),
@@ -2802,6 +2960,23 @@ async def agent_edit_submit(
     )
     voice_enabled, voice_config_value = _voice_value(
         voice, voice_provider, voice_name, getattr(existing, "voice_config", None)
+    )
+    prospection_value = _prospection_value(
+        prospection_form,
+        prospection_level,
+        prospection_tick_mode,
+        prospection_clock_interval_minutes,
+        prospection_token_budget_per_day,
+        prospection_adaptive_budget,
+        prospection_min_score,
+        prospection_top_k_to_main_thread,
+        prospection_default_expiry_hours,
+        prospection_shadow,
+        prospection_surface_to_main_thread,
+        prospection_scan,
+        prospection_allow_external_actions,
+        prospection_predict,
+        getattr(existing, "prospection", None) or getattr(existing, "proactive", None),
     )
     observability_enabled, observability_config_value = _observability_value(
         observability_form,
@@ -2968,6 +3143,7 @@ async def agent_edit_submit(
         "voice": voice_enabled,
         "voice_provider": (voice_config_value or {}).get("provider") or "livekit",
         "voice_name": (voice_config_value or {}).get("voice") or "",
+        **_prospection_form_values(SimpleNamespace(prospection=prospection_value)),
         "observability": observability_enabled,
         "observability_provider": (observability_config_value or {}).get("provider")
         or "memorizz",
@@ -3154,6 +3330,8 @@ async def agent_edit_submit(
             "background_llm_config": background_llm_config_value,
             "memory_consolidation": memory_consolidation_value,
             "persona_learning": persona_learning_value,
+            "prospection": prospection_value,
+            "proactive": None,
             "voice": voice_enabled,
             "voice_config": voice_config_value,
             "observability": observability_enabled,

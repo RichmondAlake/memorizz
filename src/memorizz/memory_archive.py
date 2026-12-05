@@ -34,6 +34,7 @@ ID_FIELDS = {
     MemoryType.ENTITY_MEMORY: "entity_id",
     MemoryType.TOOL_LOG: "tool_log_id",
     MemoryType.SEMANTIC_CACHE: "cache_key",
+    MemoryType.PROSPECTS: "prospect_id",
 }
 TAXONOMY = {
     "personas": "long_term.semantic",
@@ -49,6 +50,7 @@ TAXONOMY = {
     "summaries": "long_term.episodic",
     "semantic_cache": "short_term",
     "tool_log": "long_term.episodic",
+    "prospects": "prospection",
 }
 # A credential name as the whole key or after "_"/"-" ("aws_secret_access_key").
 _SECRET = KeyMatcher(suffix=SENSITIVE_KEY_NAMES)

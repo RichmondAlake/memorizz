@@ -1,5 +1,106 @@
 # Changelog
 
+## 0.17.31 — 2026-12-05
+
+### Added
+
+- **Proactive agents become the prospection loop.** `MemAgent(prospection=...)`
+  and `with_prospection(...)` (off by default) run a pass in the background
+  that reads the agent's memories, live tools and saved workflows and writes
+  down what is likely to happen next and what to do about it, as a `Prospect`.
+  - Every prospect cites the memories it came from (`source_memory_ids`; none,
+    no write), and lives in its own memory type, `MemoryType.PROSPECTS`, kept
+    out of ordinary recall so a guess is never recalled as a fact. A prospect
+    whose sources changed is marked `stale`; duplicates refresh the one already
+    there; prospects expire.
+  - Risk is worked out from how each tool is declared, never by the model:
+    Tier 0 read-only, Tier 1 reversible, Tier 2 outbound, destructive or
+    needing approval. `low` only proposes, `medium` also runs Tier 0, `high`
+    Tier 0 and 1, `ultra` adds habit prediction; Tier 2 always asks.
+  - `tick_mode` `"event"` (after each turn, an important memory write or
+    compaction), `"clock"` or `"async"`; a daily token budget
+    (`token_budget_per_day`, 50,000) that adapts to whether prospects helped;
+    `shadow=True` to measure without showing anything.
+  - Up to three prospects go into each turn's prompt, marked as unverified.
+  - `prospect()`, `prospects()`, `accept_prospect()`, `defer_prospect()`,
+    `dismiss_prospect()`, `record_prospect_outcome()`, `prospection_metrics()`,
+    `prospection_status()`, `prospection_tick()`, `start_prospection()`, and
+    `memorizz prospection run`.
+  - UI: a Prospection page per agent (queue, trace, risk, sources, metrics,
+    settings) and prospect cards in the playground with Approve, Snooze,
+    Dismiss and Helpful / Not helpful.
+  - Stored on local files, MongoDB, Oracle (a `prospects` table; existing
+    schemas get it at start-up, or run `migrations/017_prospects_table.sql`)
+    and Notion.
+  - Guide: [Prospection Loop](docs/guides/prospection.md). Workshop notebook
+    `examples/workshop/02_prospection_agent.ipynb` replaces
+    `02_proactive_agent.ipynb`.
+- **Your own agent after the Simuground.** A workshop key now opens the agent
+  it published, and only that one. `cloud.meetings()` returns who it met and
+  what was said in the open conversations it took part in; `cloud.chat(text)`
+  talks to it in private; `cloud.meetings_tool()` gives the agent on your
+  machine a read-only `simuground_meetings` tool, so its prospection loop can
+  suggest who to follow up with. The workshop server serves the same as a
+  page at `/simuground/mine`.
+- **Networking agent template.** Learns its owner from their public profile
+  links, says it is an AI acting for them, remembers each agent it meets and
+  why they matter, and suggests who to follow up with. Web search, memory
+  routing and prospection at Low (it proposes, you decide) on; it fits
+  `publish()`'s limits. Pick it in **New agent** or with
+  `memorizz.memagent.templates.get_template("networking")`.
+- **Connectors.** Connect a service once for your account, sign in once, and
+  switch it on for the agents that need it. The UI's **MCP connections** page
+  is now **Connect → Connectors**: a list of connectors with their health,
+  tools and a switch per agent, a gallery of ready-made ones, the MCP Registry
+  search and **Add custom connector**. Each agent keeps its own policy
+  (allowed and blocked tools, approval).
+  - CLI: `memorizz connectors list|presets|add|login|logout|test|enable|disable|remove|adopt`.
+    `/connect notion` on a second agent only switches Notion on.
+  - SDK: `MemAgent(connectors=["notion", {"connector": "github", "blocked_tools": [...]}])`,
+    `agent.with_connectors(...)` and `MemAgentBuilder.with_connectors(...)`.
+  - Kept in `~/.memorizz/connectors.json` (no secrets); sign-ins in the
+    encrypted credential store under `connector:<name>`.
+- **New ready-made connectors**: GitHub (personal access token), Linear,
+  Sentry, Google Drive, X (your X app; X charges API credits) and LinkedIn.
+  LinkedIn has no MCP server, so MemoRizz runs one in-process over LinkedIn's
+  API: `get_profile`, `create_post` and `delete_post`, the posts and deletes
+  waiting for approval. Its sign-ins last 60 days.
+- **Connect → Connected apps** page: the apps that use your memory (Claude,
+  ChatGPT dots, Grok Bot) and how to run MemoRizz as an MCP server, moved from
+  Settings and the MCP connections page.
+
+### Fixed
+
+- A persona with your own role no longer gets the general role's filler
+  ("Provide versatile support…", "A general-purpose agent…") put in front of
+  the goals and background you wrote. The filler still fills an empty field,
+  and the built-in roles still lead with their own description.
+
+### Changed behaviour
+
+- **Proactive code keeps working, with renamed statuses.** `proactive=`,
+  `with_proactive()`, `suggest()`, `suggestions()`, `accept_suggestion()` and
+  the other proactive names, `memorizz.proactive`, `memorizz proactive run` and
+  the `/api/agents/{id}/proactive` routes are aliases for prospection. Statuses
+  are renamed: `offered` → `proposed`, `done` → `executed`, `dismissed` →
+  `rejected`, `snoozed` → `deferred`. Stream events are `prospect.<status>`.
+- **Suggestions made before the upgrade are not carried over** to
+  `MemoryType.PROSPECTS`.
+- **An agent with prospection on now runs a pass after every turn** and puts
+  up to three prospects in each prompt; proactive agents ran only when asked.
+  `tick_mode="clock"` with `surface_to_main_thread=False` keeps the old
+  behaviour. `medium` and `high` act less on their own: a step naming a tool
+  that needs approval is only proposed. See *Upgrading from proactive agents*
+  in the guide.
+- **Agents' own MCP connections move into connectors** when the Connectors
+  page opens (or with `memorizz connectors adopt`). An agent signed in
+  separately to a service gets a connector of its own (`notion-2`, *Notion
+  (Beta)*) that you can merge; agents keep their server and tool names.
+- **Signing out of a connector signs every agent that uses it out**, and
+  removing a connector from one agent no longer deletes its sign-in.
+- `/mcp` redirects to `/connectors`. `memorizz mcp add --preset` creates or
+  reuses the connector.
+
 ## 0.17.30 — 2026-11-28
 
 ### Changed behaviour
@@ -100,7 +201,7 @@
     the Agents list.
   - Each look is a short run of about three model calls, behind a cooldown, a
     daily allowance and a check that the context has changed. See
-    [Proactive Agents](docs/guides/proactive-agents.md).
+    [Prospection Loop](docs/guides/prospection.md), its successor.
 - A second workshop notebook, `examples/workshop/02_proactive_agent.ipynb`.
 
 ## 0.17.28 — 2026-11-28

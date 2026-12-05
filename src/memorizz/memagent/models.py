@@ -48,7 +48,9 @@ class MemAgentModel(BaseModel):
     memory_consolidation: Optional[Dict[str, Any]] = None
     # Persona learning settings (PersonaLearningConfig); None = off.
     persona_learning: Optional[Dict[str, Any]] = None
-    # Proactive settings (ProactivePolicy); None = not proactive.
+    # Prospection loop settings (ProspectionPolicy); None = disabled.
+    prospection: Optional[Dict[str, Any]] = None
+    # Legacy alias from v0.17.29; migrated into ``prospection`` on load.
     proactive: Optional[Dict[str, Any]] = None
     # Voice: whether the agent speaks, and its VoiceConfig (provider, voice,
     # models). Never credentials: those come from the environment.
@@ -132,6 +134,8 @@ class MemAgentModel(BaseModel):
             str(stored_id) if stored_id is not None else None
         )
         values["memory_ids"] = document.get("memory_ids") or []
+        if values.get("prospection") is None and values.get("proactive") is not None:
+            values["prospection"] = values["proactive"]
         agent = cls(**values)
         persona = document.get("persona")
         if persona:

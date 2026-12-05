@@ -58,6 +58,9 @@ _JSON = {
     "metadata",
     "linked_source_ids",
     "outcome_details",
+    "seed",
+    "proposed_action",
+    "source_memory_ids",
     "archive_extras",
 }
 

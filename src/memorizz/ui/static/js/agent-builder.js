@@ -55,6 +55,18 @@
             entityScope: checked('sealed_conversations') ? 'thread' : (value('entity_scope') || 'memory'),
             consolidation: checked('memory_consolidation') ? {turns: parseInt(value('consolidation_every_n_turns'), 10) || 20, autoApply: checked('consolidation_auto_apply')} : null,
             personaLearning: checked('persona_learning') ? {turns: parseInt(value('persona_learning_every_n_turns'), 10) || 20, autoApply: checked('persona_learning_auto_apply')} : null,
+            prospection: (function () {
+                const lvl = value('prospection_level') || 'off';
+                if (lvl === 'off') return null;
+                return {
+                    level: lvl,
+                    tick_mode: value('prospection_tick_mode') || 'event',
+                    token_budget_per_day: parseInt(value('prospection_token_budget_per_day'), 10) || 50000,
+                    shadow: checked('prospection_shadow'),
+                    scan: checked('prospection_scan'),
+                    predict: checked('prospection_predict'),
+                };
+            })(),
             forgetting: Array.from(form.querySelectorAll('[name^="forgetting_"]')).some(function (el) { return String(el.value || '').trim(); }),
             continual: checked('continual_learning'),
             controlPlane: checked('learning_control_plane'),
@@ -281,6 +293,15 @@
         if (config.reranker) arg('reranker', py(config.reranker));
         if (config.consolidation) arg('memory_consolidation', py({every_n_turns: config.consolidation.turns, auto_apply: config.consolidation.autoApply}));
         if (config.personaLearning) arg('persona_learning', py({every_n_turns: config.personaLearning.turns, auto_apply: config.personaLearning.autoApply}));
+        if (config.prospection) {
+            const p = {level: config.prospection.level};
+            if (config.prospection.tick_mode !== 'event') p.tick_mode = config.prospection.tick_mode;
+            if (config.prospection.token_budget_per_day !== 50000) p.token_budget_per_day = config.prospection.token_budget_per_day;
+            if (config.prospection.shadow) p.shadow = true;
+            if (config.prospection.scan) p.scan = true;
+            if (config.prospection.predict) p.predict = true;
+            arg('prospection', Object.keys(p).length === 1 ? py(p.level) : py(p));
+        }
         if (config.continual) arg('continual_learning', 'True');
         if (config.controlPlane) arg('learning_control_plane', 'True');
         if (config.internet) {
@@ -332,7 +353,7 @@
                 '# and pass delegates=[...]: ' + config.delegates.join(', '));
         }
         if (config.mcp.saved.length || config.mcp.pending.length) {
-            lines.push('# MCP servers (' + (config.mcp.saved.length ? config.mcp.saved : config.mcp.pending).join(', ') + '): sign in on MCP connections,',
+            lines.push('# MCP servers (' + (config.mcp.saved.length ? config.mcp.saved : config.mcp.pending).join(', ') + '): sign in on Connectors,',
                 '# or pass mcp_servers=[...] configs from memorizz.mcp.catalog.preset_config().');
         }
         if (config.forgetting) lines.push('# Forgetting overrides are set on RetrievalPolicy(scoring=..., retention=...).');

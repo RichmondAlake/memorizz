@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
@@ -16,21 +15,15 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ..._env_io import memorizz_home
-from ...mcp import MCPClientError, MCPClientManager, catalog, oauth_handoff
-from ...mcp.audit import MCPAuditLogger
+from ...mcp import MCPClientError, MCPClientManager, catalog, connectors, oauth_handoff
 from .. import integrations_view as view
-from ..dashboard import relative_time
 from ..helpers import (
     _agent_field,
     _approval_payload,
-    _build_agent_nav_items,
     _extract_agent_identifier,
-    _extract_agent_persona_name,
-    _list_agents,
     _load_agent,
     _save_agent_fields,
 )
-from ..state import _state, templates
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +48,18 @@ def _remember_tools(
         return
     try:
         view.store_tool_list(_tool_cache_path(), agent_id, server, result)
+        # A connector's tools are the same for every agent: the Connectors
+        # page shows them too.
+        record = (
+            connectors.get(server["connector"]) if server.get("connector") else None
+        )
+        if record is not None:
+            view.store_tool_list(
+                _tool_cache_path(),
+                connectors.OWNER_ID,
+                connectors.server_config(record),
+                result,
+            )
     except OSError as exc:
         logger.warning("Could not store the MCP tool list: %s", exc)
 
@@ -99,70 +104,6 @@ def _created_template(key: Optional[str]):
     from ..agent_templates import find_template
 
     return find_template(key)
-
-
-@router.get("/mcp", response_class=HTMLResponse)
-async def mcp_page(request: Request, agent_id: Optional[str] = None):
-    if not _state.get("provider"):
-        return RedirectResponse(url="/connect", status_code=302)
-    try:
-        agents = list(_list_agents() or [])
-    except Exception as exc:
-        logger.error("Failed to list agents for MCP page: %s", exc)
-        agents = []
-
-    selected_id = str(agent_id or "").strip()
-    if not selected_id and agents:
-        selected_id = _extract_agent_identifier(agents[0]) or ""
-    selected_agent = _load_agent(selected_id) if selected_id else None
-    manager = _manager(selected_id, selected_agent) if selected_agent else None
-    statuses = manager.connection_status().get("servers", []) if manager else []
-    servers = manager.server_dicts() if manager else []
-    agent_rows = [
-        {
-            "agent_id": _extract_agent_identifier(agent),
-            "name": _extract_agent_persona_name(agent),
-            "servers": _agent_servers(agent),
-        }
-        for agent in agents
-        if _extract_agent_identifier(agent)
-    ]
-    now = datetime.now(timezone.utc)
-    monitor = view.build_mcp_view(
-        servers,
-        statuses,
-        view.read_jsonl_tail(MCPAuditLogger().path) if servers else [],
-        owner_id=selected_id,
-        tool_cache=view.load_tool_cache(_tool_cache_path()) if servers else {},
-        agents=agent_rows,
-        now=now,
-    )
-    return templates.TemplateResponse(
-        "mcp.html",
-        {
-            "request": request,
-            "provider_type": _state.get("provider_type"),
-            "connection_info": _state.get("connection_info"),
-            "agents_nav": _build_agent_nav_items(
-                active_agent_id=selected_id, agents=agents
-            ),
-            "active_agent_id": selected_id,
-            "active_page": "mcp",
-            "agents": agent_rows,
-            "selected_agent": selected_agent,
-            "selected_agent_id": selected_id,
-            "servers": servers,
-            "server_statuses": statuses,
-            "monitor": monitor,
-            "error_hints": view.ERROR_HINTS,
-            "presets": catalog.presets(),
-            "generated_at": now,
-            "relative_time": relative_time,
-            "oauth_result": request.query_params.get("oauth"),
-            "oauth_server": request.query_params.get("server"),
-            "created_template": _created_template(request.query_params.get("created")),
-        },
-    )
 
 
 @router.get("/api/mcp/catalog")
@@ -486,7 +427,4 @@ async def api_mcp_oauth_callback(
     if return_to:
         separator = "&" if "?" in return_to else "?"
         return RedirectResponse(url=f"{return_to}{separator}{status}", status_code=302)
-    return RedirectResponse(
-        url=f"/mcp?agent_id={quote(str(result['owner_id']))}&{status}",
-        status_code=302,
-    )
+    return RedirectResponse(url=f"/connectors?{status}", status_code=302)

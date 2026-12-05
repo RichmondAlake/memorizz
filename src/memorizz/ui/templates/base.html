@@ -436,17 +436,16 @@
                 </details>
 
                 <div class="nav-section" role="presentation"><span>Connect</span></div>
-                <a href="/mcp{% if active_agent_id %}?agent_id={{ active_agent_id }}{% endif %}" class="nav-item {% if active_page == 'mcp' %}active{% endif %}">
+                <a href="/connectors{% if active_agent_id %}?agent_id={{ active_agent_id }}{% endif %}" class="nav-item {% if active_page == 'connectors' %}active{% endif %}"{% if active_page == 'connectors' %} aria-current="page"{% endif %}>
                     <span class="nav-icon" aria-hidden="true">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                            <circle cx="6" cy="12" r="3"/>
-                            <circle cx="18" cy="6" r="3"/>
-                            <circle cx="18" cy="18" r="3"/>
-                            <path d="m8.7 10.7 6.6-3.4"/>
-                            <path d="m8.7 13.3 6.6 3.4"/>
+                            <path d="M9 7V3"/>
+                            <path d="M15 7V3"/>
+                            <path d="M6 7h12v4a6 6 0 0 1-12 0z"/>
+                            <path d="M12 17v4"/>
                         </svg>
                     </span>
-                    <span>MCP connections</span>
+                    <span>Connectors</span>
                 </a>
 
                 <a href="/vercel-skills" class="nav-item {% if active_page == 'vercel-skills' %}active{% endif %}">
@@ -456,6 +455,18 @@
                         </svg>
                     </span>
                     <span>Skills</span>
+                </a>
+
+                <a href="/connected-apps" class="nav-item {% if active_page == 'connected-apps' %}active{% endif %}"{% if active_page == 'connected-apps' %} aria-current="page"{% endif %}>
+                    <span class="nav-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="4" width="8" height="7" rx="1.5"/>
+                            <rect x="13" y="13" width="8" height="7" rx="1.5"/>
+                            <path d="M7 11v3a2 2 0 0 0 2 2h4"/>
+                            <path d="M17 13v-3a2 2 0 0 0-2-2h-4"/>
+                        </svg>
+                    </span>
+                    <span>Connected apps</span>
                 </a>
 
                 <div class="nav-section" role="presentation"><span>Operate</span></div>
@@ -557,7 +568,8 @@
                     'harnesses': ('Build', 'Agent harnesses', '/harnesses'),
                     'playground': (None, 'Playground', '/playground'),
                     'automations': ('Build', 'Automations', '/automations'),
-                    'mcp': ('Connect', 'MCP connections', '/mcp'),
+                    'connectors': ('Connect', 'Connectors', '/connectors'),
+                    'connected-apps': ('Connect', 'Connected apps', '/connected-apps'),
                     'vercel-skills': ('Connect', 'Skills', '/vercel-skills'),
                     'traces': ('Operate', 'Observability', '/traces'),
                     'evalground': ('Operate', 'Evalground', '/evalground'),

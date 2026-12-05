@@ -11,7 +11,7 @@ from typing import List, Optional
 
 import typer
 
-from ..mcp import catalog
+from ..mcp import catalog, connectors
 from . import mcp_config
 from .mcp_apps import apps_app
 
@@ -295,7 +295,9 @@ def list_servers(
 def add_server(
     name: str = typer.Argument(..., help="Unique connection name."),
     preset: Optional[str] = typer.Option(
-        None, "--preset", help="notion, google-calendar or gmail"
+        None,
+        "--preset",
+        help="A ready-made connector: see `memorizz connectors presets`.",
     ),
     transport: str = typer.Option("streamable_http", "--transport", "-t"),
     url: Optional[str] = typer.Option(None, "--url"),
@@ -342,16 +344,48 @@ def add_server(
     """Add or replace a connection; secret options are encrypted immediately."""
     scopes = list(scope or [])
     if preset:
+        # A ready-made service is a connector: connected once for the account
+        # (or reused) and switched on for this agent.
         try:
             key = catalog.preset_key(preset)
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
         settings = catalog.PRESETS[key]
-        transport, url, auth = "streamable_http", settings["url"], "oauth"
-        redirect_uri = redirect_uri or catalog.DEFAULT_REDIRECT_URI
-        scopes = scopes or list(settings["scopes"])
-        if settings["needs_client"] and not client_id:
+        existing = connectors.get(name)
+        kept_client = ((existing or {}).get("auth") or {}).get("client_id")
+        if settings["needs_client"] and not (client_id or kept_client):
             raise typer.BadParameter(f"{settings['title']} requires --client-id")
+        payload = catalog.preset_config(
+            key,
+            name=name,
+            redirect_uri=redirect_uri,
+            client_id=client_id or kept_client,
+            client_secret=client_secret,
+            token=token,
+        )
+        if scopes and payload["auth"].get("type") == "oauth":
+            payload["auth"]["scopes"] = scopes
+        payload.update(
+            require_approval=require_approval,
+            allowed_tools=list(allow_tool or []),
+            blocked_tools=list(block_tool or []),
+            read_only_tools=list(read_only_tool or []),
+            mutation_tools=list(mutation_tool or []),
+        )
+        manager = mcp_config.build_manager()
+        try:
+            server = manager.upsert_server(payload)
+        except Exception as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        path = mcp_config.save_servers(manager.server_dicts())
+        _console().print(
+            f"[green]Saved[/green] {server['name']} in {path} "
+            f"(connector [cyan]{payload['connector']}[/cyan], shared by your agents)"
+        )
+        status = (manager.connection_status(server["name"]).get("servers") or [{}])[0]
+        if payload["auth"].get("type") == "oauth" and not status.get("authenticated"):
+            _console().print(f"Next: [cyan]memorizz mcp login {server['name']}[/cyan]")
+        return
 
     auth_value = auth.strip().lower()
     if auth_value not in {"none", "bearer", "oauth"}:

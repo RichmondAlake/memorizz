@@ -205,7 +205,7 @@ even though the page is on the public internet. A code:
 - can make the app read only (`--read-only`).
 
 Make one with `memorizz mcp apps pair` or in the MemoRizz UI under
-**Settings → Connected apps**. After five wrong codes the sign-in is refused
+**Connect → Connected apps**. After five wrong codes the sign-in is refused
 and the app has to start again.
 
 ## See and disconnect apps
@@ -216,7 +216,7 @@ memorizz mcp apps revoke app_3f2a9c1d7e5b4a60
 ```
 
 Disconnecting takes effect immediately: the app's tokens stop working, and it
-has to be approved again to come back. The UI's **Settings → Connected apps**
+has to be approved again to come back. The UI's **Connect → Connected apps** page
 does the same.
 
 ## What the apps can do

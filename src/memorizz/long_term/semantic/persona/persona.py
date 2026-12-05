@@ -229,10 +229,12 @@ class Persona:
             A predefined role for the agent (e.g., GENERAL, ASSISTANT, etc.) or
             the string value of a role. Defaults to ``RoleType.GENERAL``.
         goals : str, optional
-            Custom goals. Appended to the role's predefined goals when non-empty.
+            Custom goals. For a predefined role other than ``GENERAL`` they
+            are appended to the role's own goals; for ``GENERAL`` or a role of
+            your own they replace the general filler, which only fills an
+            empty field.
         background : str, optional
-            Custom background. Appended to the role's predefined background
-            when non-empty.
+            Custom background, combined with the role's in the same way.
         persona_id : str, optional
             A unique identifier for the persona. If not provided, one will be
             generated.
@@ -257,12 +259,21 @@ class Persona:
 
         default_goals = PREDEFINED_INFO[role_enum]["goals"]
         default_background = PREDEFINED_INFO[role_enum]["background"]
-        self.goals = f"{default_goals} {goals}".strip() if goals else default_goals
-        self.background = (
-            f"{default_background} {background}".strip()
-            if background
-            else default_background
-        )
+        if role_enum is RoleType.GENERAL:
+            # The general role's text is filler for an empty field. It also
+            # stands in for a role of the user's own ("Harbour pilot"), where
+            # "a general-purpose agent" in front of their words contradicts them.
+            self.goals = str(goals).strip() if goals else default_goals
+            self.background = (
+                str(background).strip() if background else default_background
+            )
+        else:
+            self.goals = f"{default_goals} {goals}".strip() if goals else default_goals
+            self.background = (
+                f"{default_background} {background}".strip()
+                if background
+                else default_background
+            )
 
         self.guardrails: List[str] = normalize_guardrails(guardrails)
         # Constructing a persona is host code, which may set these too; the

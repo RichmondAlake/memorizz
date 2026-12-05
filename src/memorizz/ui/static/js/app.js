@@ -273,7 +273,7 @@ function initializeShortcuts() {
         ["u", "Automations", "/automations"],
         ["m", "Memory types", "/memory/knowledge-base"],
         ["l", "Continual learning", "/memory/workflows"],
-        ["c", "MCP connections", "/mcp"],
+        ["c", "Connectors", "/connectors"],
         ["k", "Skills", "/vercel-skills"],
         ["d", "Dashboard", "/dashboard"],
         // The Dashboard was the Overview; its old key still opens it.

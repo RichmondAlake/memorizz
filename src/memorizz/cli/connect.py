@@ -2,19 +2,22 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0.
 # See LICENSE file in the project root for full license information.
 
-"""Connect what a request needs (Notion, Gmail, Google Calendar) from the CLI.
+"""Connect what a request needs (Notion, Gmail, GitHub, LinkedIn…) from the CLI.
 
 A turn that needs a capability the agent lacks ends with an offer to connect
 it (the agent emits ``capability.suggested`` or ``capability.requested``);
-``/connect`` does the same on demand. Connecting attaches the preset to the
-agent, opens the provider's sign-in in the browser and finishes it without a
-paste wherever the redirect lands: on a listener started here when the
-redirect port is free, or on the local UI already running there. Only a UI
-too old to pass the callback on needs the address pasted.
+``/connect`` does the same on demand. Services are connectors: connected
+once for the account and switched on per agent, so ``/connect notion`` on a
+second agent reuses the first one's sign-in. A new sign-in opens in the
+browser and finishes without a paste wherever the redirect lands: on a
+listener started here when the redirect port is free, or on the local UI
+already running there. Only a UI too old to pass the callback on needs the
+address pasted.
 """
 
 from __future__ import annotations
 
+import getpass
 import http.server
 import json
 import socket
@@ -28,7 +31,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from rich.markup import escape
 
 from .. import capability_gaps
-from ..mcp import catalog, oauth_handoff
+from ..mcp import catalog, connectors, oauth_handoff
 
 # Capabilities turned on by a setting rather than a connection.
 SETTING_HINTS = {
@@ -55,26 +58,48 @@ def _preset_key(row: Dict[str, Any]) -> Optional[str]:
 
 def _attached(manager, key: str) -> Optional[str]:
     """The attached server that is this preset, whatever it was named."""
-    url = catalog.PRESETS[key]["url"].rstrip("/")
     for server in manager.server_dicts():
-        if str(server.get("url") or "").rstrip("/") == url:
+        found = catalog.preset_for(server)
+        if found and found[0] == key:
             return str(server["name"])
     return None
 
 
+def _connector_for(key: str) -> Optional[Dict[str, Any]]:
+    """The account's connector for preset ``key``, if it has one."""
+    for record in connectors.load():
+        found = catalog.preset_for(record)
+        if found and found[0] == key:
+            return record
+    return None
+
+
 def _resolve(target: str, manager) -> tuple:
-    """``(preset key or None, attached server name or None)`` for ``target``."""
+    """``(preset key, attached server name, connector record)`` for ``target``;
+    each ``None`` when there isn't one."""
     names = {str(server.get("name")) for server in manager.server_dicts()}
     if target in names:
-        return None, target
+        return None, target, None
+    record = connectors.get(target)
+    if record is not None:
+        found = catalog.preset_for(record)
+        return (found[0] if found else None), None, record
     try:
         key = catalog.preset_key(target)
     except ValueError:
         capability = capability_gaps.BY_ID.get(capability_gaps.resolve(target) or "")
         if capability is None or not capability.preset:
-            return None, None
+            return None, None, None
         key = catalog.preset_key(capability.preset)
-    return key, _attached(manager, key)
+    return key, _attached(manager, key), _connector_for(key)
+
+
+def _has_client(key: Optional[str], record: Optional[Dict[str, Any]]) -> bool:
+    """Whether preset ``key`` can sign in: it needs no app of yours, or the
+    connector already has your app's client ID."""
+    if not key or not catalog.PRESETS[key]["needs_client"]:
+        return True
+    return bool(((record or {}).get("auth") or {}).get("client_id"))
 
 
 def _sync_shared_config(agent) -> None:
@@ -104,23 +129,51 @@ def _apply(session, servers: List[Dict[str, Any]]) -> None:
 
 def _explain_client(console, key: str) -> None:
     preset = catalog.PRESETS[key]
-    name = preset.get("name") or key
+    client = preset.get("client") or "OAuth client"
+    secret = preset.get("client_secret") or "none"
     console.print(
-        f"{preset['title']} signs in through your own Google OAuth client, so it "
-        "takes one setup step first."
+        f"{preset['title']} signs in through your own {client}, so it takes one "
+        "setup step first."
     )
     console.print(f"[dim]{escape(preset['setup'])}[/dim]")
     console.print(f"Redirect URI: [cyan]{catalog.DEFAULT_REDIRECT_URI}[/cyan]")
+    secret_part = {
+        "required": " --client-secret <secret>",
+        "optional": " [--client-secret <secret>]",
+    }.get(secret, "")
     console.print(
-        f"Then run [cyan]memorizz mcp add {name} --preset {key} --client-id <id> "
-        f"--client-secret <secret>[/cyan] and [cyan]/connect {key}[/cyan], or "
-        "connect it from the UI's MCP page (/ui)."
+        f"Then run [cyan]memorizz connectors add {key} --client-id <id>"
+        f"{escape(secret_part)}[/cyan] and [cyan]/connect {key}[/cyan], or connect "
+        "it on the UI's Connectors page (/ui)."
     )
     console.print(f"[dim]Guide: {preset['docs']}[/dim]")
 
 
+def _ask_token(console, title: str, label: str, docs: str = "") -> str:
+    console.print(f"{escape(title)} signs in with a token you make.")
+    if docs:
+        console.print(f"[dim]How: {docs}[/dim]")
+    try:
+        return getpass.getpass(f"Paste your {label} (Enter cancels): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return ""
+
+
+def _token_label(key: Optional[str]) -> str:
+    return (catalog.PRESETS[key].get("token") if key else None) or "token"
+
+
+def _enable(session, manager, connector_name: str) -> str:
+    """Switch connector ``connector_name`` on for the agent; its server name."""
+    servers = connectors.enable(manager.server_dicts(), connector_name)
+    _apply(session, servers)
+    on = connectors.enabled_on(session.agent.mcp_manager.server_dicts())
+    return on.get(connector_name) or connector_name
+
+
 def connect(session, target: str) -> bool:
-    """Attach ``target`` (a preset or an attached server) and sign in to it."""
+    """Switch ``target`` (a service, a connector or an attached server) on
+    for this agent, connecting and signing in to it first if needed."""
     console = session.console
     agent = session.agent
     manager = getattr(agent, "mcp_manager", None)
@@ -133,43 +186,101 @@ def connect(session, target: str) -> bool:
         console.print(
             f"[yellow]Saved MCP servers not loaded:[/yellow] {escape(str(exc))}"
         )
-    key, name = _resolve(target.strip(), manager)
-    if key is None and name is None:
+    key, name, record = _resolve(target.strip(), manager)
+    if key is None and name is None and record is None:
         attached = sorted(str(s.get("name")) for s in manager.server_dicts())
+        known = [row["name"] for row in connectors.load()]
         console.print(
             f"[red]Unknown connection:[/red] {escape(target)}. Use "
-            + ", ".join([*catalog.PRESETS, *attached])
+            + ", ".join(dict.fromkeys([*catalog.PRESETS, *known, *attached]))
             + "."
         )
         return False
-    title = catalog.PRESETS[key]["title"] if key else name
+    title = (
+        (record or {}).get("title")
+        or (catalog.PRESETS[key]["title"] if key else None)
+        or name
+    )
     if name is None:
-        if catalog.PRESETS[key]["needs_client"]:
-            _explain_client(console, key)
-            return False
-        config = catalog.preset_config(key)
         try:
-            manager.upsert_server(config)
-            _apply(session, manager.server_dicts())
+            if record is not None:
+                name = _enable(session, manager, record["name"])
+                console.print(f"Switched {escape(title)} on for this agent.")
+            else:
+                if not _has_client(key, None):
+                    _explain_client(console, key)
+                    return False
+                token = None
+                if catalog.PRESETS[key].get("auth") == "bearer":
+                    token = _ask_token(
+                        console, title, _token_label(key), catalog.PRESETS[key]["docs"]
+                    )
+                    if not token:
+                        console.print("[dim]Cancelled.[/dim]")
+                        return False
+                config = catalog.preset_config(key, token=token)
+                manager.upsert_server(config)
+                _apply(session, manager.server_dicts())
+                name = str(config["name"])
+                console.print(
+                    f"Connected {escape(title)} for your account and switched it "
+                    "on for this agent."
+                )
         except Exception as exc:
-            console.print(f"[red]Could not add {title}:[/red] {escape(str(exc))}")
+            console.print(
+                f"[red]Could not add {escape(title)}:[/red] {escape(str(exc))}"
+            )
             return False
-        name = str(config["name"])
-        console.print(f"Added {title} to this agent.")
+        manager = agent.mcp_manager
+    server = manager.get_server(name)
     status = (manager.connection_status(name).get("servers") or [{}])[0]
     if not status.get("authenticated"):
-        result = sign_in(manager, name, console, title=title)
-        if not result.get("ok"):
-            error = result.get("error") or result.get("message") or "unknown error"
-            console.print(
-                f"[red]{escape(title)} sign-in did not finish:[/red] "
-                f"{escape(str(error))}"
+        if server.auth.type == "bearer":
+            token = _ask_token(console, title, _token_label(key))
+            if not token:
+                console.print("[dim]Cancelled.[/dim]")
+                return False
+            entry = next(
+                item for item in manager.server_dicts() if item["name"] == name
             )
-            console.print(f"[dim]Try again with /connect {key or name}.[/dim]")
-            return False
+            entry["auth"] = {**(entry.get("auth") or {}), "token": token}
+            try:
+                manager.upsert_server(entry)
+                _apply(session, manager.server_dicts())
+            except Exception as exc:
+                console.print(
+                    f"[red]Could not save the token:[/red] {escape(str(exc))}"
+                )
+                return False
+            manager = agent.mcp_manager
+        elif server.auth.type == "oauth":
+            if (
+                key
+                and not server.auth.client_id
+                and catalog.PRESETS[key]["needs_client"]
+            ):
+                _explain_client(console, key)
+                return False
+            result = sign_in(manager, name, console, title=title)
+            if not result.get("ok"):
+                error = result.get("error") or result.get("message") or "unknown error"
+                console.print(
+                    f"[red]{escape(title)} sign-in did not finish:[/red] "
+                    f"{escape(str(error))}"
+                )
+                console.print(f"[dim]Try again with /connect {key or name}.[/dim]")
+                return False
     tools = manager.cached_tools(name)
-    if not tools and manager.list_tools(name).get("ok"):
-        tools = manager.cached_tools(name)
+    if not tools:
+        listed = manager.list_tools(name)
+        if listed.get("ok"):
+            tools = manager.cached_tools(name)
+        else:
+            console.print(
+                f"[red]{escape(title)} didn't answer:[/red] "
+                f"{escape(str(listed.get('error') or 'unknown error'))}"
+            )
+            return False
     registered = agent._register_mcp_server_tools(name, tools)
     console.print(
         f"[green]{escape(title)} connected[/green] · {len(registered)} tools. "
@@ -199,7 +310,14 @@ def show(session) -> None:
             how = f"/connect {key}" if key else SETTING_HINTS.get(row["id"], "")
         table.add_row(row["title"], status, escape(how))
     console.print(table)
-    console.print("[dim]Usage: /connect <notion|gmail|google-calendar|server>[/dim]")
+    known = [row["name"] for row in connectors.load()]
+    if known:
+        console.print(f"[dim]Your connectors: {escape(', '.join(known))}[/dim]")
+    console.print(
+        "[dim]Usage: /connect <service or connector>, e.g. "
+        + ", ".join(catalog.PRESETS)
+        + "[/dim]"
+    )
 
 
 def command(session, args: str) -> None:
@@ -249,13 +367,24 @@ def offer(session, capability_ids: Iterable[Optional[str]]) -> None:
                 "Sign in now?"
             )
             reminder = f"{target} isn't signed in: /connect {target}"
-        elif key and not catalog.PRESETS[key]["needs_client"]:
+        elif key and _has_client(key, _connector_for(key)):
             title = catalog.PRESETS[key]["title"]
             target = key
-            question = (
-                f"{title} isn't connected to this agent. Connect it now? "
-                f"You'll sign in to {title} in your browser."
-            )
+            if _connector_for(key) is not None:
+                question = (
+                    f"{title} is connected to your account but off for this "
+                    "agent. Switch it on?"
+                )
+            elif catalog.PRESETS[key].get("auth") == "bearer":
+                question = (
+                    f"{title} isn't connected. Connect it now? You'll paste "
+                    f"a {_token_label(key)}."
+                )
+            else:
+                question = (
+                    f"{title} isn't connected to this agent. Connect it now? "
+                    f"You'll sign in to {title} in your browser."
+                )
             reminder = f"{title} isn't connected: /connect {key}"
         else:
             how = f"/connect {key} shows how" if key else SETTING_HINTS.get(row["id"])

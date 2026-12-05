@@ -44,6 +44,7 @@ class MemoryType(Enum, metaclass=_MemoryTypeMeta):
     SUMMARIES = "summaries"
     SEMANTIC_CACHE = "semantic_cache"
     TOOL_LOG = "tool_log"
+    PROSPECTS = "prospects"
 
     @classmethod
     def _missing_(cls, value):

@@ -811,6 +811,7 @@
           summaries: "Conversation summary",
           workflow_memory: "Workflow",
           tool_log: "Tool activity",
+          prospects: "Prospection prospect",
           semantic_cache: "Cached response",
           short_term_memory: "Working memory",
         }[event.memory_type] ||

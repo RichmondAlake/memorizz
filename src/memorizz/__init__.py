@@ -15,7 +15,7 @@ import at that point, exactly as before).
 import importlib
 
 # Kept in lockstep with pyproject.toml and asserted by release tests.
-__version__ = "0.17.30"
+__version__ = "0.17.31"
 
 # ``capabilities`` intentionally uses an eager, tiny import.  A lazy export
 # with the same name as its submodule is not stable under Python's from-list
@@ -81,6 +81,13 @@ _LAZY = {
     "ConsolidationConfig": (".learning", "ConsolidationConfig"),
     "MemoryRoutingConfig": (".memagent.memory_routing", "MemoryRoutingConfig"),
     "EntityPolicy": (".memagent.entity_policy", "EntityPolicy"),
+    "ProspectionPolicy": (".prospection", "ProspectionPolicy"),
+    "ProspectionEngine": (".prospection", "ProspectionEngine"),
+    "ProspectStore": (".prospection", "ProspectStore"),
+    "Prospect": (".prospection", "Prospect"),
+    "ProspectSeed": (".prospection", "ProspectSeed"),
+    "ProposedAction": (".prospection", "ProposedAction"),
+    "CapabilityCatalog": (".prospection", "CapabilityCatalog"),
     "RerankerConfig": (".reranking", "RerankerConfig"),
     "ConsolidationPlan": (".learning", "ConsolidationPlan"),
     "SemanticCacheInspection": (

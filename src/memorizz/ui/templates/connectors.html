@@ -1,0 +1,363 @@
+{% extends "base.html" %}
+
+{% block title %}Connectors - Memorizz{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/pages/mcp.css?v=6">
+<link rel="stylesheet" href="/static/css/catalog.css?v=5">
+<link rel="stylesheet" href="/static/css/pages/connectors.css?v=5">
+<script src="/static/js/catalog.js?v=4" defer></script>
+<script src="/static/js/connectors.js?v=3" defer></script>{% endblock %}
+
+{% block content %}
+{% from '_ui.html' import page_header %}
+{% macro conn_shelf(first=false) %}
+<section class="panel conn-shelf{% if first %} conn-shelf--first{% endif %}" id="conn-shelf" aria-labelledby="conn-shelf-title">
+    <div class="conn-shelf-head">
+        <h2 class="panel-title" id="conn-shelf-title">{{ 'Connect your first service' if first else 'Add a connector' }}</h2>
+        <p class="conn-shelf-sub">{{ 'Sign in once, then choose which agents can use it.' if first else 'Services you haven’t connected yet, quickest first.' }}</p>
+    </div>
+    {% for group in page.shelf %}
+    <div class="conn-shelf-group" data-conn-group>
+        <h3 class="conn-shelf-group-title">{{ group.title }} <span>{{ group.hint }}</span></h3>
+        <ul class="conn-shelf-list">
+            {% for preset in group.presets %}
+            <li data-conn-shelf="{{ preset.title|lower }} {{ preset.key }} {{ preset.description|lower }}">
+                <button type="button" class="conn-shelf-item" data-conn-preset="{{ preset.key }}" data-mutates>
+                    <span class="conn-badge conn-badge--{{ preset.key }}" aria-hidden="true">{{ preset.initials }}</span>
+                    <span class="conn-shelf-text">
+                        <span class="conn-shelf-name"><strong>{{ preset.title }}</strong>{% if preset.builtin %}<em>Built in</em>{% endif %}</span>
+                        <span class="conn-shelf-desc">{{ preset.description }}</span>
+                    </span>
+                    <span class="conn-shelf-go" aria-hidden="true">Connect</span>
+                </button>
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endfor %}
+    <div class="conn-shelf-group" data-conn-group data-conn-always>
+        <h3 class="conn-shelf-group-title">Something else <span>Any server that speaks MCP.</span></h3>
+        <ul class="conn-shelf-list">
+            <li>
+                <button type="button" class="conn-shelf-item" data-conn-open="conn-registry">
+                    <span class="conn-badge conn-badge--registry" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
+                    <span class="conn-shelf-text"><span class="conn-shelf-name"><strong>Find a server</strong></span><span class="conn-shelf-desc">Search the MCP Registry for Slack, Postgres, Stripe and more.</span></span>
+                    <span class="conn-shelf-go" aria-hidden="true">Search</span>
+                </button>
+            </li>
+            <li>
+                <button type="button" class="conn-shelf-item" data-conn-open="conn-custom" data-mutates>
+                    <span class="conn-badge conn-badge--custom" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
+                    <span class="conn-shelf-text"><span class="conn-shelf-name"><strong>Add your own</strong></span><span class="conn-shelf-desc">A server URL, or a command that runs on this computer.</span></span>
+                    <span class="conn-shelf-go" aria-hidden="true">Add</span>
+                </button>
+            </li>
+        </ul>
+    </div>
+</section>
+{% endmacro %}
+{% set t = page.totals %}
+{% call page_header('Connectors', 'Connect a service once, then switch it on for the agents that need it. One sign-in serves every agent; what each agent may do with it stays on the agent.', 'Integrations', actions_class='conn-header-actions') %}
+    <a class="btn btn-primary" href="#conn-shelf" data-conn-open="conn-shelf">Add a connector</a>
+    <a class="btn" href="#conn-registry" data-conn-open="conn-registry">Browse MCP servers</a>
+    <a class="btn" href="#conn-custom" data-conn-open="conn-custom" data-mutates>Add custom connector</a>
+{% endcall %}
+
+{% if created_template %}
+<div class="success-message" role="status">Created {{ created_template.persona.name }}. Sign in to each of its connectors below. Gmail and Google Calendar need your Google OAuth client first: select the connector, then Add OAuth client.</div>
+{% endif %}
+{% if oauth_result %}
+{% set oauth_target = oauth_server or 'the connector' %}
+{% if oauth_result == 'success' %}
+<div class="success-message" role="status" data-conn-signed-in="{{ oauth_server or '' }}">Signed in to {{ oauth_target }}. Listing its tools…</div>
+{% elif oauth_result == 'pending' %}
+<div class="warning-message" role="status">Sign-in to {{ oauth_target }} is still finishing. Select Test in a moment.</div>
+{% else %}
+<div class="error-message" role="status">Sign-in to {{ oauth_target }} failed. Check the app's client ID, secret and redirect URI, then select Sign in to try again.</div>
+{% endif %}
+{% endif %}
+
+{% if page.rows %}
+<div class="fleet-tape" role="list" aria-label="Connector summary">
+    <div role="listitem"><span>Connectors</span><strong>{{ t.servers }}</strong></div>
+    <div role="listitem"><span>Ready</span><strong class="{{ 'is-good' if t.ready and t.ready == t.servers else '' }}">{{ t.ready }}</strong></div>
+    <div role="listitem"><span>Needs sign-in</span><strong class="{{ 'is-warn' if t.needs_auth else '' }}">{{ t.needs_auth }}</strong></div>
+    <div role="listitem"><span>Failing</span><strong class="{{ 'is-bad' if t.failing else '' }}">{{ t.failing }}</strong></div>
+    <div role="listitem"><span>Tools</span><strong>{% if t.tools is none %}—{% else %}{{ t.tools }}{% endif %}</strong></div>
+    <div role="listitem"><span>Tool calls, 7d</span><strong>{{ t.calls }}{% if t.failed_calls %}<small class="is-bad">{{ t.failed_calls }} failed</small>{% endif %}</strong></div>
+    <div role="listitem"><span>Agents using them</span><strong>{{ t.agents_using }}<small>of {{ t.agents }}</small></strong></div>
+</div>
+
+<div class="fleet-bar">
+    <label class="fleet-search">
+        <kbd aria-hidden="true">/</kbd>
+        <input type="search" id="conn-filter" data-monitor-filter-for="conn-table" placeholder="Filter connectors" aria-label="Filter connectors" autocomplete="off">
+    </label>
+    <div class="segmented" role="group" aria-label="Show connectors">
+        <button type="button" class="segmented-item" data-monitor-tag="" aria-pressed="true">All <span>{{ t.servers }}</span></button>
+        <button type="button" class="segmented-item" data-monitor-tag="ready" aria-pressed="false">Ready <span>{{ t.ready }}</span></button>
+        <button type="button" class="segmented-item" data-monitor-tag="needs_auth" aria-pressed="false">Needs sign-in <span>{{ t.needs_auth }}</span></button>
+        <button type="button" class="segmented-item" data-monitor-tag="failing" aria-pressed="false">Failing <span>{{ t.failing }}</span></button>
+        <button type="button" class="segmented-item" data-monitor-tag="unchecked" aria-pressed="false">Not checked <span>{{ t.unchecked }}</span></button>
+    </div>
+    <button type="button" class="btn btn-sm" id="conn-test-all" data-mutates>Test all</button>
+</div>
+<p class="mcp-live" id="conn-live" role="status" aria-live="polite"></p>
+
+<div class="fleet mcp conn" id="conn">
+    <div class="fleet-main">
+        <div class="fleet-table-wrap">
+            <table class="fleet-table" id="conn-table">
+                <caption class="visually-hidden">Connectors, worst status first. Select one to sign in, test it and choose which agents use it.</caption>
+                <thead>
+                    <tr>
+                        <th scope="col" aria-sort="none"><button type="button" data-sort="name" data-sort-type="text">Connector</button></th>
+                        <th scope="col" aria-sort="none"><button type="button" data-sort="state">Status</button></th>
+                        <th scope="col" class="conn-col-agents" aria-sort="none"><button type="button" data-sort="agents">Agents</button></th>
+                        <th scope="col" class="num" aria-sort="none"><button type="button" data-sort="tools">Tools</button></th>
+                        <th scope="col" class="num mcp-col-calls" aria-sort="none"><button type="button" data-sort="calls">Calls 7d</button></th>
+                        <th scope="col" class="num mcp-col-last" aria-sort="none"><button type="button" data-sort="last">Last check</button></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in page.rows %}
+                    <tr data-key="{{ row.name }}"
+                        data-tags="{{ row.tags }}"
+                        data-search="{{ row.search }}"
+                        data-name="{{ row.title|lower }}"
+                        data-state="{{ row.rank }}"
+                        data-agents="{{ row.agents_on|length }}"
+                        data-tools="{{ row.tool_count if row.tool_count is not none else -1 }}"
+                        data-calls="{{ row.calls }}"
+                        data-last="{{ row.last_check.timestamp() if row.last_check else 0 }}"
+                        tabindex="-1">
+                        <th scope="row" class="fleet-name">
+                            <span class="conn-name">
+                                <span class="conn-badge conn-badge--{{ (row.preset.key if row.preset else 'custom') }}" aria-hidden="true">{{ row.initials }}</span>
+                                <span class="conn-name-text"><strong>{{ row.title }}</strong>{% if row.title|lower != row.name %}<small class="mono">{{ row.name }}</small>{% endif %}</span>
+                            </span>
+                        </th>
+                        <td><span class="fleet-health fleet-health--{{ row.health }}" data-conn-status="{{ row.name }}">{{ row.state_label }}</span></td>
+                        <td class="conn-col-agents" data-conn-agents="{{ row.name }}">{% if row.agents_on %}{{ row.agents_on|map(attribute='name')|join(', ') }}{% else %}<span class="conn-muted">None yet</span>{% endif %}</td>
+                        <td class="num" data-conn-tools="{{ row.name }}">{{ row.tool_count if row.tool_count is not none else '—' }}</td>
+                        <td class="num mcp-col-calls">{{ row.calls }}{% if row.failed_calls %} <span class="is-bad">({{ row.failed_calls }})</span>{% endif %}</td>
+                        <td class="num mcp-col-last" data-conn-last="{{ row.name }}" {% if row.last_check %}title="{{ row.last_check.strftime('%Y-%m-%d %H:%M:%S') }} UTC"{% endif %}>{{ relative_time(row.last_check, generated_at) if row.last_check else 'Never' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            <p class="fleet-none" id="conn-none" hidden>No connectors match this filter.</p>
+        </div>
+        {{ conn_shelf() }}
+    </div>
+
+    <aside class="fleet-pane" aria-label="Selected connector">
+        {% for row in page.rows %}
+        <section class="fleet-detail" id="conn-detail-{{ row.name }}" data-key="{{ row.name }}" hidden>
+            <header class="fleet-detail-head">
+                <div class="conn-detail-title">
+                    <span class="conn-badge conn-badge--{{ (row.preset.key if row.preset else 'custom') }}" aria-hidden="true">{{ row.initials }}</span>
+                    <div>
+                        <h2>{{ row.title }}</h2>
+                        <p class="fleet-detail-sub"><span>{{ row.transport_label }}</span><span>{{ row.auth_label }}</span>{% if row.server_info %}<span class="mono">{{ row.server_info }}</span>{% endif %}</p>
+                    </div>
+                </div>
+                <span class="fleet-health fleet-health--{{ row.health }}" data-conn-status="{{ row.name }}">{{ row.state_label }}</span>
+            </header>
+            <p class="mcp-endpoint mono" title="{{ row.endpoint }}">{{ row.endpoint or 'No endpoint' }}</p>
+            <div class="fleet-detail-actions">
+                {% if row.needs_client %}<button type="button" class="btn btn-sm btn-primary" data-conn-action="client" data-mutates data-connector="{{ row.name }}">Add {{ row.preset.client or 'OAuth client' }}</button>{% endif %}
+                {% if row.auth_type == 'bearer' %}<button type="button" class="btn btn-sm{% if row.needs_token %} btn-primary{% endif %}" data-conn-action="token" data-mutates data-connector="{{ row.name }}">{{ 'Add token' if row.needs_token else 'Replace token' }}</button>{% endif %}
+                {% if row.auth_type == 'oauth' %}<button type="button" class="btn btn-sm{% if row.state == 'needs_auth' and not row.needs_client %} btn-primary{% endif %}" data-conn-action="authorize" data-mutates data-connector="{{ row.name }}">Sign in</button>{% endif %}
+                <button type="button" class="btn btn-sm{% if row.state != 'needs_auth' %} btn-primary{% endif %}" data-conn-action="test" data-connector="{{ row.name }}" data-mutates>Test</button>
+                <button type="button" class="btn btn-sm" data-conn-action="tools" data-connector="{{ row.name }}">Tools</button>
+                {% if not row.preset %}<button type="button" class="btn btn-sm" data-conn-action="edit" data-connector="{{ row.name }}" data-mutates>Edit</button>{% endif %}
+                {% if row.auth_type in ['oauth', 'bearer'] %}<button type="button" class="btn btn-sm" data-conn-action="signout" data-mutates data-connector="{{ row.name }}" data-title="{{ row.title }}">Sign out</button>{% endif %}
+                <button type="button" class="btn btn-sm btn-danger" data-conn-action="remove" data-mutates data-connector="{{ row.name }}" data-title="{{ row.title }}" data-agents="{{ row.agents_on|length }}">Remove</button>
+            </div>
+
+            {% if row.needs_client %}
+            <div class="mcp-alert is-warn">
+                <strong>Needs your {{ row.preset.client or 'OAuth client' }} first</strong>
+                <p>{{ row.preset.setup }}</p>
+                <p>Redirect URI: <code class="mono" data-callback-url>/api/mcp/oauth/callback</code></p>
+                <p>Then select Add {{ row.preset.client or 'OAuth client' }} and Sign in. <a href="{{ row.preset.docs }}" target="_blank" rel="noopener noreferrer">Setup guide</a></p>
+            </div>
+            {% elif row.needs_token %}
+            <div class="mcp-alert is-warn">
+                <strong>Needs a token</strong>
+                <p>{% if row.preset %}{{ row.preset.setup }}{% else %}This connector signs in with a token. Select Add token and paste it.{% endif %}</p>
+            </div>
+            {% endif %}
+            {% set latest = row.errors[0] if row.errors else none %}
+            <div class="mcp-alert{% if row.state == 'needs_auth' %} is-warn{% else %} is-bad{% endif %}" id="conn-alert-{{ row.name }}"{% if row.state not in ['needs_auth', 'failing'] or row.needs_client or row.needs_token %} hidden{% endif %}>
+                {% if row.state == 'needs_auth' and not (latest and latest.code == 'authorization_required') %}
+                <strong>Sign-in needed</strong>
+                <p>Select Sign in. Every agent that uses {{ row.title }} uses this sign-in.</p>
+                {% elif latest %}
+                <strong><span class="mono">{{ latest.code }}</span> · {{ relative_time(latest.when, generated_at) }}</strong>
+                <p>{{ latest.hint }}</p>
+                {% else %}
+                <strong>The last check failed</strong>
+                <p>Select Test to retry. If it keeps failing, check the service's status.</p>
+                {% endif %}
+            </div>
+
+            {% if row.twin %}
+            <div class="mcp-alert conn-twin">
+                <strong>Same server as {{ row.twin.title }}</strong>
+                <p>This one has its own sign-in, made when the agents below were signed in separately. If both are the same account, merge them: the agents move to {{ row.twin.title }} and keep their tools.</p>
+                <p><button type="button" class="btn btn-sm" data-conn-action="merge" data-mutates data-connector="{{ row.name }}" data-into="{{ row.twin.name }}" data-into-title="{{ row.twin.title }}">Merge into {{ row.twin.title }}</button></p>
+            </div>
+            {% endif %}
+
+            <h3 class="fleet-detail-title">Agents</h3>
+            {% if row.agents %}
+            <ul class="conn-agents" aria-label="Agents that can use {{ row.title }}">
+                {% for agent in row.agents %}
+                <li>
+                    <label class="conn-switch">
+                        <input type="checkbox" role="switch" data-conn-agent="{{ agent.agent_id }}" data-connector="{{ row.name }}" {% if agent.on %}checked{% endif %} data-mutates{% if read_only %} disabled{% endif %}>
+                        <span class="conn-switch-track" aria-hidden="true"></span>
+                        <span class="conn-agent-name" title="{{ agent.name }}{% if agent.hint %} ({{ agent.agent_id }}){% endif %}">{{ agent.name }}{% if agent.hint %} <span class="conn-agent-id mono">{{ agent.hint }}</span>{% endif %}</span>
+                    </label>
+                    <a class="conn-agent-link" href="/agents/{{ agent.agent_id|urlencode }}/playground">Open</a>
+                </li>
+                {% endfor %}
+            </ul>
+            <p class="conn-hint">Changes that could alter data in {{ row.title }} still wait for approval on each agent.</p>
+            {% else %}
+            <p class="conn-hint">No agents yet. <a href="/agents/new">Create an agent</a>, then switch {{ row.title }} on for it here.</p>
+            {% endif %}
+
+            <dl class="fleet-stats">
+                <div><dt>Tools</dt><dd data-conn-tools="{{ row.name }}">{{ row.tool_count if row.tool_count is not none else '—' }}</dd></div>
+                <div><dt>Calls, 7d</dt><dd>{{ row.calls }}{% if row.failed_calls %}<small class="is-bad">{{ row.failed_calls }} failed</small>{% endif %}</dd></div>
+                <div><dt>Errors, 7d</dt><dd class="{{ 'is-bad' if row.error_count else '' }}">{{ row.error_count }}</dd></div>
+                <div><dt>Last check</dt><dd data-conn-last="{{ row.name }}">{{ relative_time(row.last_check, generated_at) if row.last_check else 'Never' }}</dd></div>
+            </dl>
+
+            <div class="mem-body-head" id="conn-output-head-{{ row.name }}" hidden>
+                <h3 class="fleet-detail-title">Response</h3>
+                <button type="button" class="btn btn-sm" data-copy-target="conn-output-{{ row.name }}">Copy</button>
+            </div>
+            <pre id="conn-output-{{ row.name }}" class="mcp-output mem-body" hidden></pre>
+
+            <h3 class="fleet-detail-title">Tools{% if row.tool_count is not none and row.last_check %} <span class="mcp-title-meta">listed {{ relative_time(row.last_check, generated_at) }}</span>{% endif %}</h3>
+            <ul class="mcp-tools" id="conn-tools-{{ row.name }}">
+                {% for tool in row.tools %}
+                <li><div><code>{{ tool.name }}</code>{% if tool.description %}<p>{{ tool.description }}</p>{% endif %}</div></li>
+                {% else %}
+                <li class="mcp-tools-empty">Not listed yet. Select Test once you're signed in.</li>
+                {% endfor %}
+            </ul>
+
+            {% if row.tools_used %}
+            <h3 class="fleet-detail-title">Tools used, 7d</h3>
+            <ol class="mcp-usage">
+                {% for tool in row.tools_used %}
+                <li><code>{{ tool.name }}</code><span class="num">{{ tool.calls }} call{{ '' if tool.calls == 1 else 's' }}</span>{% if tool.failed %}<span class="num is-bad">{{ tool.failed }} failed</span>{% else %}<span></span>{% endif %}</li>
+                {% endfor %}
+            </ol>
+            {% endif %}
+
+            {% if row.errors %}
+            <h3 class="fleet-detail-title">Recent errors</h3>
+            <ol class="mcp-errors">
+                {% for error in row.errors %}
+                <li>
+                    <div class="mcp-error-head"><span class="fleet-run-dot fleet-run-dot--failed"></span><code>{{ error.code }}</code><span class="mcp-error-op">{{ error.operation }}{% if error.tool %} · {{ error.tool }}{% endif %}</span><span class="num" title="{{ error.when.strftime('%Y-%m-%d %H:%M:%S') }} UTC">{{ relative_time(error.when, generated_at) }}</span></div>
+                    <p>{{ error.hint }}</p>
+                </li>
+                {% endfor %}
+            </ol>
+            {% endif %}
+
+            <h3 class="fleet-detail-title">Configuration</h3>
+            <dl class="mem-fields mcp-config">
+                {% for item in row.config %}
+                <div><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>
+                {% endfor %}
+            </dl>
+        </section>
+        {% endfor %}
+    </aside>
+</div>
+{% else %}
+{{ conn_shelf(first=true) }}
+{% endif %}
+
+<details class="panel mcp-catalog" id="conn-registry">
+    <summary><span>Browse MCP servers</span><span class="mcp-editor-meta">Search the MCP Registry and connect any server</span></summary>
+    <div class="catalog" data-catalog="mcp" data-target="connectors" id="conn-catalog-search">
+        <div class="catalog-search" data-catalog-form role="search">
+            <input type="search" placeholder="Search servers, e.g. slack, postgres, stripe" aria-label="Search MCP servers">
+            <button class="btn btn-sm" type="button">Search</button>
+        </div>
+        <p class="catalog-status" data-catalog-status role="status" aria-live="polite"></p>
+        <ul class="catalog-results" data-catalog-results></ul>
+        <button class="btn btn-sm" type="button" data-catalog-more hidden>More results</button>
+    </div>
+</details>
+
+<details class="panel mcp-editor" id="conn-custom">
+    <summary><span id="conn-form-title">Add custom connector</span><span class="mcp-editor-meta">Any MCP server: Streamable HTTP, SSE or a local command</span></summary>
+    <form id="conn-form" class="mcp-dialog" data-mutates>
+        <input type="hidden" id="conn-editing" value="">
+        <div class="mcp-form-grid">
+            <div class="field mcp-field"><label for="conn-name">Name</label><input id="conn-name" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"><small>Tools are named after it, like <code>name__tool</code>.</small></div>
+            <div class="field mcp-field"><label for="conn-title">Display name</label><input id="conn-title" placeholder="Optional"></div>
+            <div class="field mcp-field"><label for="conn-transport">Transport</label><select id="conn-transport"><option value="streamable_http">Streamable HTTP</option><option value="sse">SSE (legacy)</option><option value="stdio">Local command (stdio)</option></select></div>
+            <div class="field mcp-field"><label for="conn-auth-type">Authentication</label><select id="conn-auth-type"><option value="none">None</option><option value="oauth">Sign in (OAuth)</option><option value="bearer">Token</option></select></div>
+            <div class="field mcp-field wide remote-field"><label for="conn-url">Server URL</label><input id="conn-url" type="url" placeholder="https://example.com/mcp"></div>
+            <div class="field mcp-field stdio-field"><label for="conn-command">Command</label><input id="conn-command" placeholder="npx"></div>
+            <div class="field mcp-field stdio-field"><label for="conn-args">Arguments (JSON array)</label><input id="conn-args" placeholder='["-y","package"]'></div>
+            <div class="field mcp-field wide stdio-field"><label for="conn-env">Environment (JSON object)</label><input id="conn-env" placeholder='{"API_KEY":"value"}'><small>Values are encrypted; leave blank when editing to keep them.</small></div>
+            <div class="field mcp-field wide bearer-field"><label for="conn-token">Token</label><input id="conn-token" type="password" autocomplete="new-password"><small>Encrypted at rest. Leave blank when editing to keep the stored token.</small></div>
+            <div class="field mcp-field oauth-field"><label for="conn-client-id">OAuth client ID</label><input id="conn-client-id" autocomplete="off"><small>Only for servers that don't register apps themselves.</small></div>
+            <div class="field mcp-field oauth-field"><label for="conn-client-secret">OAuth client secret</label><input id="conn-client-secret" type="password" autocomplete="new-password"></div>
+            <div class="field mcp-field wide oauth-field"><label for="conn-scopes">OAuth scopes (space-separated)</label><input id="conn-scopes" placeholder="Blank asks for what the server offers"></div>
+            <div class="field mcp-field wide remote-field"><label for="conn-headers">Custom headers (JSON object)</label><input id="conn-headers" placeholder='{"X-Tenant":"example"}'><small>Header values are encrypted.</small></div>
+            <div class="field mcp-field"><label for="conn-timeout">Request timeout (seconds)</label><input id="conn-timeout" type="number" min="1" max="300" value="30"></div>
+            <label class="mcp-checkbox"><input id="conn-allow-private" type="checkbox"> Allow HTTP or a private network address</label>
+        </div>
+        <div id="conn-form-error" class="error-message" role="alert" hidden></div>
+        <div class="mcp-form-actions"><button class="btn" type="button" data-conn-close-custom>Cancel</button><button class="btn btn-primary" type="submit" id="conn-form-submit">Save connector</button></div>
+    </form>
+</details>
+
+<dialog class="mz-dialog mz-dialog--prompt conn-dialog" id="conn-dialog" aria-labelledby="conn-dialog-title">
+    <form method="dialog" id="conn-dialog-form">
+        <div class="conn-dialog-head">
+            <span class="conn-badge" id="conn-dialog-badge" aria-hidden="true"></span>
+            <p class="mz-dialog-text" id="conn-dialog-title">Connect</p>
+        </div>
+        <p class="mz-dialog-detail" id="conn-dialog-setup"></p>
+        <div class="conn-dialog-redirect" id="conn-dialog-redirect" hidden>
+            <span class="mz-dialog-label">Redirect URI to register</span>
+            <div class="conn-copy-row"><code class="mono" data-callback-url>/api/mcp/oauth/callback</code><button type="button" class="btn btn-sm" data-conn-copy-callback>Copy</button></div>
+        </div>
+        <label class="mz-dialog-label" for="conn-dialog-client-id" data-field="client">Client ID</label>
+        <input class="mz-dialog-input" id="conn-dialog-client-id" autocomplete="off" data-field="client">
+        <label class="mz-dialog-label" for="conn-dialog-client-secret" data-field="secret">Client secret</label>
+        <input class="mz-dialog-input" id="conn-dialog-client-secret" type="password" autocomplete="new-password" data-field="secret">
+        <label class="mz-dialog-label" for="conn-dialog-token" data-field="token">Token</label>
+        <input class="mz-dialog-input" id="conn-dialog-token" type="password" autocomplete="new-password" data-field="token">
+        {% if agents %}
+        <fieldset class="conn-dialog-agents" id="conn-dialog-agents">
+            <legend class="mz-dialog-label">Switch it on for</legend>
+            {% for agent in agents %}
+            <label><input type="checkbox" value="{{ agent.agent_id }}"{% if agent.agent_id == active_agent_id %} checked{% endif %}> {{ agent.name }}</label>
+            {% endfor %}
+        </fieldset>
+        {% endif %}
+        <p class="mz-dialog-error" id="conn-dialog-error" role="alert" hidden></p>
+        <p class="conn-dialog-docs"><a id="conn-dialog-docs" href="#" target="_blank" rel="noopener noreferrer">Setup guide</a></p>
+        <div class="mz-dialog-actions">
+            <button type="button" class="btn" value="cancel" data-conn-dialog-cancel>Cancel</button>
+            <button type="submit" class="btn btn-primary" value="ok" id="conn-dialog-submit">Connect</button>
+        </div>
+    </form>
+</dialog>
+
+<script type="application/json" id="conn-data">{{ {'presets': presets, 'records': records, 'errorHints': error_hints, 'selected': selected, 'signedIn': oauth_server if oauth_result == 'success' else None}|tojson }}</script>
+{% endblock %}

@@ -45,17 +45,21 @@ This page covers the stable, high-value Python surface. Import public types from
         - undo_persona_change
         - persona_learning_status
         - with_also_recall_from
-        - with_proactive
-        - suggest
-        - suggestions
-        - accept_suggestion
-        - dismiss_suggestion
-        - snooze_suggestions
-        - on_suggestion
-        - proactive_status
-        - proactive_tick
-        - start_proactive
-        - stop_proactive
+        - with_prospection
+        - prospect
+        - prospects
+        - accept_prospect
+        - dismiss_prospect
+        - defer_prospect
+        - record_prospect_outcome
+        - snooze_prospection
+        - on_prospect
+        - prospection_status
+        - prospection_metrics
+        - prospection_tick
+        - start_prospection
+        - stop_prospection
+        - note_prospection_event
         - with_memory_routing
         - with_reranker
         - remember
@@ -239,7 +243,7 @@ authenticated runtime reads never adopt them automatically.
         - with_automations_enabled
         - with_default_timezone
         - with_self_aware
-        - with_proactive
+        - with_prospection
         - with_entity_memory
         - with_tool_access
         - with_max_steps
@@ -251,23 +255,44 @@ authenticated runtime reads never adopt them automatically.
       show_source: false
       show_root_heading: true
 
-## Proactive agents
+## Prospection loop
 
-`MemAgent(proactive=...)` and `with_proactive(...)` take `True`, a level name
-(`"low"`, `"medium"`, `"high"`, `"ultra"`), a dict of settings or a
-`ProactivePolicy`. `agent.suggest()` returns `Suggestion` objects. See the
-[proactive agents guide](../guides/proactive-agents.md) for the levels and
-what each lets a tool do.
+`MemAgent(prospection=...)` (off by default: `prospection=False`) and
+`with_prospection(...)` take `True`, a level name (`"low"`, `"medium"`,
+`"high"`, `"ultra"`), a dict of settings, or a `ProspectionPolicy`.
+`agent.prospect()` writes and returns `Prospect` memory units persisted in
+`MemoryType.PROSPECTS`. See the [prospection loop guide](../guides/prospection.md).
 
-::: memorizz.proactive.ProactivePolicy
+::: memorizz.prospection.ProspectionPolicy
     options:
       show_source: false
       show_root_heading: true
 
-::: memorizz.proactive.Suggestion
+::: memorizz.prospection.Prospect
     options:
       show_source: false
       show_root_heading: true
+
+## Publishing to a Simuground
+
+`memorizz.cloud` publishes an agent's definition (name, instruction and
+persona) to a hosted Simuground with a workshop key. The copy's memory stays on
+the server; `meetings()` and `chat()` read it back, and open only the agent that
+key published. `meetings_tool()` gives a local agent a read-only
+`simuground_meetings` tool, so prospection can scan who its copy met.
+
+::: memorizz.cloud
+    options:
+      show_source: false
+      show_root_heading: false
+      members:
+        - connect
+        - publish
+        - status
+        - meetings
+        - chat
+        - meetings_tool
+        - CloudError
 
 ## Meta-harness
 

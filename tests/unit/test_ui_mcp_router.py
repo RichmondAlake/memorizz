@@ -46,13 +46,18 @@ def test_mcp_page_and_server_crud(monkeypatch, tmp_path):
         patcher.setitem(state._state, "provider_type", "filesystem")
         patcher.setitem(state._state, "connection_info", {})
 
-        page = client.get("/mcp?agent_id=agent-1")
+        # The old page's address (and old sign-in links) open Connectors.
+        moved = client.get("/mcp?agent_id=agent-1&q=linear")
+        assert moved.status_code == 302
+        assert moved.headers["location"] == "/connectors?q=linear&agent_id=agent-1"
+        page = client.get("/connectors?agent_id=agent-1")
         assert page.status_code == 200
-        assert "Find a server" in page.text
-        assert "Google Calendar" in page.text
-        assert "Gmail" in page.text
-        assert "Expose MemoRizz as an MCP server" in page.text
-        assert '"args": ["mcp", "serve"]' in page.text
+        assert "Connect your first service" in page.text
+        for title in ("Google Calendar", "Gmail", "GitHub", "LinkedIn", "X"):
+            assert f"<strong>{title}</strong>" in page.text
+        apps = client.get("/connected-apps")
+        assert "Run MemoRizz as an MCP server yourself" in apps.text
+        assert '"args": ["mcp", "serve"]' in apps.text
 
         added = client.post(
             "/api/mcp/agents/agent-1/servers",

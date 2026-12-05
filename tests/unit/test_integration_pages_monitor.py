@@ -373,21 +373,20 @@ def connected(monkeypatch, tmp_path):
 
 
 @pytest.mark.unit
-def test_mcp_page_renders_the_server_grid(connected):
+def test_connectors_page_adopts_the_agents_servers_and_keeps_their_health(connected):
     client, _ = connected
-    html = client.get("/mcp?agent_id=agent-1").text
-    assert 'id="mcp-table"' in html and 'class="fleet-tape"' in html
+    html = client.get("/connectors?agent_id=agent-1").text
+    assert 'id="conn-table"' in html and 'class="fleet-tape"' in html
     assert 'data-key="files"' in html and 'data-key="notion"' in html
+    # The agent's audit log still counts once its servers are connectors.
     assert "fleet-health--failing" in html  # files failed its last check
     assert view.ERROR_HINTS["connection_error"] in html
     assert "Needs sign-in" in html  # notion has no OAuth tokens
-    assert 'id="mcp-form"' in html and 'id="mcp-allowed-tools"' in html
-    assert "Expose MemoRizz as an MCP server" in html
-    assert "Test all" in html
+    assert 'id="conn-form"' in html and "Test all" in html
 
 
 @pytest.mark.unit
-def test_mcp_tools_endpoint_remembers_the_tool_list(connected, monkeypatch):
+def test_tools_listed_through_an_agent_show_on_its_connector(connected, monkeypatch):
     client, home = connected
     from memorizz.mcp import MCPClientManager
 
@@ -399,13 +398,14 @@ def test_mcp_tools_endpoint_remembers_the_tool_list(connected, monkeypatch):
             "tools": [{"name": "read_file", "description": "Read one file"}],
         },
     )
+    client.get("/connectors")  # files becomes a connector
     response = client.get("/api/mcp/agents/agent-1/servers/files/tools")
     assert response.status_code == 200 and response.json()["ok"] is True
     cache = view.load_tool_cache(home / "mcp_tools_cache.json")
     assert cache["agent-1"]["files"]["tool_count"] == 1
-    html = client.get("/mcp?agent_id=agent-1").text
+    assert cache["_connectors"]["files"]["tool_count"] == 1
+    html = client.get("/connectors?connector=files").text
     assert "Read one file" in html
-    assert 'data-mcp-call="read_file"' in html
 
 
 @pytest.mark.unit

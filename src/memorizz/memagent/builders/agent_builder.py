@@ -51,6 +51,7 @@ class MemAgentBuilder:
         self._skills_marketplace_config = None
         self._skill_paths = []
         self._mcp_servers = []
+        self._connectors: List[Any] = []
         self._sandbox_provider = None
         self._browser_control = None
         self._meta_harness = None
@@ -69,7 +70,7 @@ class MemAgentBuilder:
         self._background_model: Any = None
         self._memory_consolidation: Any = None
         self._persona_learning: Any = None
-        self._proactive: Any = None
+        self._prospection: Any = False
         self._also_recall_from: Any = None
         self._voice: bool = False
         self._voice_config: Any = None
@@ -262,6 +263,14 @@ class MemAgentBuilder:
             self._mcp_servers.append(mcp_servers)
         elif isinstance(mcp_servers, list):
             self._mcp_servers.extend(mcp_servers)
+        return self
+
+    def with_connectors(self, *names: Union[str, Dict[str, Any]]) -> "MemAgentBuilder":
+        """Switch account connectors (Notion, GitHub, LinkedIn…) on for the
+        agent. Connect them first on the UI's Connectors page or with
+        ``memorizz connectors add``."""
+        for item in names:
+            self._connectors.extend(item if isinstance(item, (list, tuple)) else [item])
         return self
 
     def with_sandbox(self, provider: Any) -> "MemAgentBuilder":
@@ -554,19 +563,24 @@ class MemAgentBuilder:
         self._memory_consolidation = {**settings, "enabled": enabled}
         return self
 
-    def with_proactive(self, level: Any = True, **settings: Any) -> "MemAgentBuilder":
-        """Have the agent offer next steps, and take them at higher levels.
+    def with_prospection(self, level: Any = True, **settings: Any) -> "MemAgentBuilder":
+        """Enable the background prospection loop on the agent.
 
-        ``level`` is ``True``/``"low"``, ``"medium"``, ``"high"`` or
-        ``"ultra"``; ``settings`` are other ``ProactivePolicy`` fields.
+        ``level`` is ``True``/``"low"``, ``"medium"``, ``"high"``, ``"ultra"``,
+        or ``False``; ``settings`` are any :class:`~memorizz.prospection.ProspectionPolicy`
+        fields (``tick_mode``, ``token_budget_per_day``, ``shadow``, ``scan``, etc.).
         """
-        from ...proactive.policy import ProactivePolicy
+        from ...prospection.policy import ProspectionPolicy
 
-        policy = ProactivePolicy.from_value(level)
+        policy = ProspectionPolicy.from_value(level)
         if settings:
-            policy = ProactivePolicy.from_value({**policy.to_dict(), **settings})
-        self._proactive = policy
+            policy = policy.with_settings(**settings)
+        self._prospection = policy
         return self
+
+    def with_proactive(self, level: Any = True, **settings: Any) -> "MemAgentBuilder":
+        """Backwards-compatible alias for :meth:`with_prospection`."""
+        return self.with_prospection(level, **settings)
 
     def with_persona_learning(
         self, enabled: bool = True, **settings: Any
@@ -759,6 +773,7 @@ class MemAgentBuilder:
                 skills_marketplace_config=self._skills_marketplace_config,
                 skill_paths=self._skill_paths if self._skill_paths else None,
                 mcp_servers=self._mcp_servers if self._mcp_servers else None,
+                connectors=self._connectors or None,
                 sandbox_provider=self._sandbox_provider,
                 browser_control=self._browser_control,
                 meta_harness=self._meta_harness,
@@ -801,7 +816,7 @@ class MemAgentBuilder:
                 ),
                 memory_consolidation=self._memory_consolidation,
                 persona_learning=self._persona_learning,
-                proactive=self._proactive,
+                prospection=self._prospection,
                 voice=self._voice,
                 voice_config=self._voice_config,
                 observability=self._observability,

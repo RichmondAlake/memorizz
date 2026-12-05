@@ -52,6 +52,7 @@ _TENANT_MEMORY_TYPES = frozenset(
         MemoryType.SEMANTIC_CACHE,
         MemoryType.ENTITY_MEMORY,
         MemoryType.TOOL_LOG,
+        MemoryType.PROSPECTS,
     }
 )
 _WRITABLE_MEMORY_TYPES = frozenset(
@@ -4133,7 +4134,7 @@ class MemorizzRuntime:
         """Call a tool on the agent's MCP server under the agent's policy.
 
         Reads run at once. A tool that changes data needs write access and then
-        returns ``approval_required``: a person approves it on MCP connections
+        returns ``approval_required``: a person approves it in the agent's playground
         before ``memorizz_resume_connected_tool_call`` runs it. With
         ``read_only`` the call is refused for such tools instead, which lets
         hosts that never prompt (Codex runs) allow the read path.

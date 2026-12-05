@@ -60,6 +60,7 @@ SEMANTIC_TYPES = frozenset(MemoryType) - {
     MemoryType.MEMAGENT,
     MemoryType.SHARED_MEMORY,
     MemoryType.TOOL_LOG,
+    MemoryType.PROSPECTS,
 }
 DISPLAY_FIELDS = (
     "content",
@@ -891,6 +892,11 @@ class NotionProvider(MemoryProvider):
             or (
                 record.get("cache_key")
                 if memory_type == MemoryType.SEMANTIC_CACHE
+                else None
+            )
+            or (
+                record.get("prospect_id")
+                if memory_type == MemoryType.PROSPECTS
                 else None
             )
             or uuid.uuid4()

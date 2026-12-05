@@ -57,6 +57,7 @@ from ..helpers import (
     _extract_agent_memory_ids,
     _extract_agent_persona_name,
     _list_agents,
+    _load_agent,
     _load_agent_last_run_map,
     _sort_agents_by_last_run_desc,
     _to_text,
@@ -69,7 +70,7 @@ from ..security import (
 )
 from ..state import _state, templates
 from ..trace_access import current_principal, scoped_trace_filters
-from ..waterfall_view import waterfall_view
+from ..waterfall_view import duration_label, waterfall_view
 from .trace_tools import trace_capabilities
 
 logger = logging.getLogger(__name__)
@@ -1462,6 +1463,258 @@ async def trace_events_page(
     )
     return JSONResponse(
         response_payload,
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
+def _compact_attr_value(value: Any, max_len: int = 240) -> Any:
+    """Trim verbose attribute values so the Playground inspector stays lightweight."""
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        return text if len(text) <= max_len else text[: max_len - 1] + "…"
+    if isinstance(value, (list, tuple)):
+        items = [_compact_attr_value(item, max_len=120) for item in value[:8]]
+        if len(value) > 8:
+            items.append(f"… +{len(value) - 8} more")
+        return items
+    if isinstance(value, dict):
+        trimmed: Dict[str, Any] = {}
+        for idx, (k, v) in enumerate(value.items()):
+            if idx >= 12:
+                trimmed["…"] = f"+{len(value) - 12} keys"
+                break
+            trimmed[str(k)] = _compact_attr_value(v, max_len=120)
+        return trimmed
+    text = str(value)
+    return text if len(text) <= max_len else text[: max_len - 1] + "…"
+
+
+_PLAYGROUND_SPAN_ATTR_KEYS = (
+    "model",
+    "response_model",
+    "provider",
+    "iteration",
+    "input_tokens",
+    "output_tokens",
+    "cached_tokens",
+    "total_tokens",
+    "cost_usd",
+    "tool_name",
+    "logical_tool_name",
+    "memory_type",
+    "memory_tokens_estimate",
+    "cache_decision",
+    "error_code",
+    "error_message",
+    "finish_reason",
+    "result_count",
+    "retrieved_count",
+    "status",
+)
+
+
+def _compact_turn_details(details: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for row_id, raw in (details or {}).items():
+        if not isinstance(raw, dict):
+            continue
+        attrs = raw.get("attributes") if isinstance(raw.get("attributes"), dict) else {}
+        selected_attrs: Dict[str, Any] = {}
+        for key in _PLAYGROUND_SPAN_ATTR_KEYS:
+            if key in attrs and attrs[key] not in (None, "", []):
+                selected_attrs[key] = _compact_attr_value(attrs[key])
+        out[row_id] = {
+            "label": raw.get("label") or "",
+            "detail": raw.get("detail") or "",
+            "lane": raw.get("lane") or "",
+            "kind": raw.get("kind") or "",
+            "status": raw.get("status") or "",
+            "failed": bool(raw.get("failed")),
+            "warning": raw.get("warning") or "",
+            "why": raw.get("why") or "",
+            "offset_ms": raw.get("offset_ms"),
+            "duration_ms": raw.get("duration_ms"),
+            "self_ms": raw.get("self_ms"),
+            "span_id": raw.get("span_id"),
+            "parent_span_id": raw.get("parent_span_id"),
+            "timing_state": raw.get("timing_state") or "",
+            "events": raw.get("events") or 0,
+            "spans": raw.get("spans") or 1,
+            "attributes": selected_attrs,
+        }
+    return out
+
+
+@router.get("/api/agents/{agent_id}/playground/traces", response_class=JSONResponse)
+async def playground_compact_traces(
+    request: Request,
+    agent_id: str,
+    memory_id: Optional[str] = None,
+    scope: str = "thread",
+    limit: int = Query(20, ge=1, le=50),
+):
+    """Compact execution traces & span timeline for the Playground side tab."""
+    provider = _state.get("provider")
+    if not provider:
+        raise HTTPException(status_code=503, detail="No memory provider connected")
+    selected_agent = _load_agent(agent_id)
+    chosen_scope = (
+        "agent"
+        if str(scope or "").strip().lower() == "agent" or not memory_id
+        else "thread"
+    )
+    thread_memory_id = (
+        str(memory_id).strip() if chosen_scope == "thread" and memory_id else None
+    )
+
+    _snapshot, trace_events = _selection_window(
+        request=request,
+        agent_id=agent_id,
+        selected_agent=selected_agent,
+        thread_memory_id=thread_memory_id,
+        limit=400,
+        event_limit=800,
+    )
+    display_events = redact_trace_events(trace_events, mode="metadata")
+    audit_trace_view(
+        request,
+        "playground_traces",
+        result_count=len(display_events),
+        content_mode="metadata",
+    )
+
+    wf = waterfall_view(build_causal_waterfall(display_events))
+    pricing = getattr(request.app.state, "usage_pricing", None) or DEFAULT_PRICING
+    overall_usage = aggregate_usage(display_events, pricing=pricing)
+    totals = overall_usage.get("totals") or {}
+
+    # Bucket events by turn_id / root_trace_id so each turn gets exact token/cost/model/tool details
+    events_by_turn: Dict[str, List[Dict[str, Any]]] = {}
+    for ev in display_events:
+        if not isinstance(ev, dict):
+            continue
+        key = str(ev.get("turn_id") or ev.get("root_trace_id") or "")
+        events_by_turn.setdefault(key, []).append(ev)
+
+    turns_out: List[Dict[str, Any]] = []
+    for turn in wf.get("turns") or []:
+        t_key = str(turn.get("turn_id") or turn.get("root_trace_id") or "")
+        t_events = events_by_turn.get(t_key) or []
+        t_usage = aggregate_usage(t_events, pricing=pricing).get("totals") or {}
+
+        models: List[str] = []
+        tools: List[str] = []
+        for ev in t_events:
+            attrs = (
+                ev.get("attributes") if isinstance(ev.get("attributes"), dict) else {}
+            )
+            model_name = (
+                attrs.get("response_model") or attrs.get("model") or ev.get("model")
+            )
+            if model_name and str(model_name) not in models:
+                models.append(str(model_name))
+            tool_name = (
+                attrs.get("logical_tool_name")
+                or attrs.get("tool_name")
+                or ev.get("tool_name")
+            )
+            if tool_name and str(tool_name) not in tools:
+                tools.append(str(tool_name))
+
+        link_params: Dict[str, str] = {"agent_id": agent_id}
+        if turn.get("turn_id"):
+            link_params["turn_id"] = str(turn["turn_id"])
+        elif turn.get("root_trace_id"):
+            link_params["root_trace_id"] = str(turn["root_trace_id"])
+
+        lanes = turn.get("lanes") or {}
+        turns_out.append(
+            {
+                "id": turn.get("id"),
+                "turn_id": turn.get("turn_id"),
+                "root_trace_id": turn.get("root_trace_id"),
+                "title": turn.get("title") or "Execution",
+                "started_at": turn.get("started_at"),
+                "status": "error" if int(turn.get("failed") or 0) > 0 else "ok",
+                "extent_ms": turn.get("extent_ms") or 0.0,
+                "duration": turn.get("duration") or "",
+                "span_count": int(turn.get("span_count") or 0),
+                "failed": int(turn.get("failed") or 0),
+                "warnings": int(turn.get("warnings") or 0),
+                "lanes": lanes,
+                "model_calls": int(t_usage.get("calls") or lanes.get("model") or 0),
+                "tool_calls": int(lanes.get("tool") or 0),
+                "memory_ops": int(lanes.get("memory") or 0),
+                "models": models[:4],
+                "tools": tools[:8],
+                "tokens": {
+                    "input": int(t_usage.get("input_tokens") or 0),
+                    "output": int(t_usage.get("output_tokens") or 0),
+                    "cached": int(t_usage.get("cached_tokens") or 0),
+                    "total": int(t_usage.get("total_tokens") or 0),
+                },
+                "cost_usd": t_usage.get("cost_usd"),
+                "breakdown": turn.get("breakdown") or [],
+                "rows": turn.get("rows") or [],
+                "details": _compact_turn_details(turn.get("details") or {}),
+                "trace_url": "/traces?" + urlencode(link_params),
+            }
+        )
+
+    # Newest first so the latest execution appears at the top of the inspector
+    turns_out.sort(key=lambda item: str(item.get("started_at") or ""), reverse=True)
+    total_turns = len(turns_out)
+    turns_out = turns_out[:limit]
+
+    measured_durations = [
+        float(t["extent_ms"])
+        for t in turns_out
+        if t.get("duration") and float(t.get("extent_ms") or 0) > 0
+    ]
+    avg_ms = (
+        sum(measured_durations) / len(measured_durations)
+        if measured_durations
+        else None
+    )
+    latest_ms = measured_durations[0] if measured_durations else None
+    full_params: Dict[str, str] = {"agent_id": agent_id}
+    if thread_memory_id:
+        full_params["thread_memory_id"] = thread_memory_id
+
+    payload = {
+        "agent_id": agent_id,
+        "scope": chosen_scope,
+        "memory_id": memory_id or "",
+        "observability_enabled": bool(
+            _agent_field(selected_agent, "observability", False)
+        ),
+        "full_traces_url": "/traces?" + urlencode(full_params),
+        "summary": {
+            "turn_count": total_turns,
+            "span_count": int(wf.get("spans") or 0),
+            "failed_turns": sum(1 for t in turns_out if t["failed"] > 0),
+            "failed_spans": int(wf.get("failed") or 0),
+            "total_tokens": int(totals.get("total_tokens") or 0),
+            "input_tokens": int(totals.get("input_tokens") or 0),
+            "output_tokens": int(totals.get("output_tokens") or 0),
+            "cached_tokens": int(totals.get("cached_tokens") or 0),
+            "cost_usd": totals.get("cost_usd"),
+            "model_calls": int(totals.get("calls") or 0),
+            "avg_duration_ms": round(avg_ms, 2) if avg_ms is not None else None,
+            "avg_duration": duration_label(avg_ms) if avg_ms is not None else "",
+            "latest_duration_ms": round(latest_ms, 2)
+            if latest_ms is not None
+            else None,
+            "latest_duration": duration_label(latest_ms)
+            if latest_ms is not None
+            else "",
+        },
+        "turns": turns_out,
+    }
+    return JSONResponse(
+        _json_safe(payload),
         headers={"Cache-Control": "no-store, max-age=0"},
     )
 

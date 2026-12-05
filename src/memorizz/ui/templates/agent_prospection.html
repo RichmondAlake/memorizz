@@ -1,0 +1,241 @@
+{% extends "base.html" %}
+{% from '_ui.html' import page_header %}
+{% block title %}{{ agent_name }} · Prospection - Memorizz{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/pages/agent-prospection.css?v=4">{% endblock %}
+{% block content %}
+{% call page_header(agent_name ~ " · Prospection", "Background prospection loop that recombines stored memories with registered tools and workflows to propose next steps, surfaces top prospects at turn boundaries, and adapts from outcome feedback.", back=('/agents/' ~ agent_id ~ '/playground', 'Back to ' ~ agent_name)) %}
+    <button type="button" class="btn btn-primary" id="prosp-run-now" {% if read_only %}disabled{% endif %}>Run pass now</button>
+    <button type="button" class="btn" id="prosp-snooze" {% if read_only %}disabled{% endif %}>Snooze 1h</button>
+    <a class="btn" href="/agents/{{ agent_id }}/edit#prospection-settings">Edit agent</a>
+{% endcall %}
+
+<div id="prosp-root"
+     data-agent-id="{{ agent_id }}"
+     data-agent-name="{{ agent_name }}"
+     data-memory-id="{{ default_memory_id }}"
+     data-read-only="{{ '1' if read_only else '0' }}">
+
+    <div class="prosp-notice" id="prosp-notice" role="status" aria-live="polite" hidden></div>
+
+    <section class="panel prosp-off" id="prosp-off" hidden>
+        <div class="prosp-off-head">
+            <div>
+                <h2 class="panel-title">Prospection is turned off for {{ agent_name }}</h2>
+                <p class="panel-description">Agents default to <code>prospection=False</code> so background passes only run when explicitly enabled. Turn it on to let {{ agent_name }} simulate upcoming situations from its memories, tools, and workflows within a daily token budget.</p>
+            </div>
+            <button type="button" class="btn btn-primary" id="prosp-enable-low" {% if read_only %}disabled{% endif %}>Enable Prospection (Low)</button>
+        </div>
+    </section>
+
+    <div class="kpi-strip" id="prosp-kpis" aria-label="Prospection metrics"></div>
+
+    <div class="prosp-grid">
+        <div class="prosp-main">
+            <section class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">Prospect queue &amp; trace</h2>
+                        <p class="panel-description">Stored in <code>MemoryType.PROSPECTS</code>, isolated from ordinary episodic and semantic retrieval, with deterministic risk tiers and source links.</p>
+                    </div>
+                    <div class="prosp-head-actions">
+                        <span class="pill" id="prosp-queue-count">0</span>
+                        {% if memory_ids %}
+                        <select id="prosp-memory-filter" class="prosp-select-sm" aria-label="Filter by memory thread">
+                            <option value="">All threads</option>
+                            {% for mid in memory_ids %}
+                            <option value="{{ mid }}">{{ mid }}</option>
+                            {% endfor %}
+                        </select>
+                        {% endif %}
+                        <button type="button" class="btn btn-sm" id="prosp-refresh">Refresh</button>
+                        <button type="button" class="btn btn-sm prosp-btn-danger" id="prosp-clear" {% if read_only %}disabled{% endif %}>Clear store</button>
+                    </div>
+                </div>
+
+                <div class="prosp-filters" id="prosp-filters" role="group" aria-label="Filter prospects by status">
+                    <button type="button" class="prosp-filter is-active" data-status="">All</button>
+                    <button type="button" class="prosp-filter" data-status="proposed">Ready</button>
+                    <button type="button" class="prosp-filter" data-status="awaiting_approval">Needs approval</button>
+                    <button type="button" class="prosp-filter" data-status="executed">Completed</button>
+                    <button type="button" class="prosp-filter" data-status="deferred">Snoozed</button>
+                    <button type="button" class="prosp-filter" data-status="rejected">Dismissed</button>
+                    <button type="button" class="prosp-filter" data-status="expired_or_stale">Expired</button>
+                    <button type="button" class="prosp-filter" data-status="shadow">Shadow</button>
+                </div>
+
+                <div class="prosp-queue" id="prosp-queue">
+                    <p class="prosp-empty">Loading prospects…</p>
+                </div>
+            </section>
+
+            <section class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">Seed drives &amp; adapted weights</h2>
+                        <p class="panel-description">Prioritizes which memories seed prospection passes. Effective weights adapt automatically from recorded usefulness and rejections.</p>
+                    </div>
+                    <span class="pill" id="prosp-budget-mult">×1.00 budget</span>
+                </div>
+                <div class="prosp-table-wrap">
+                    <table class="prosp-table" id="prosp-seed-table">
+                        <thead>
+                            <tr>
+                                <th>Seed kind</th>
+                                <th>Base weight</th>
+                                <th>Adapted weight</th>
+                                <th>Total</th>
+                                <th>Accepted</th>
+                                <th>Rejected</th>
+                                <th>Useful</th>
+                                <th>Not useful</th>
+                            </tr>
+                        </thead>
+                        <tbody id="prosp-seed-tbody">
+                            <tr><td colspan="8" class="prosp-empty-cell">Loading seed metrics…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+
+        <aside class="prosp-side">
+            <section class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">Prospection policy</h2>
+                        <p class="panel-description">Tick mode, token budget, scoring thresholds, and risk-tier guardrails.</p>
+                    </div>
+                </div>
+                <form id="prosp-policy-form" class="prosp-policy-form" autocomplete="off">
+                    <div class="prosp-field-grid">
+                        <div class="prosp-field">
+                            <span class="prosp-label-row">
+                                <label for="pf-level">Autonomy level</label>
+                                <span class="prosp-info-wrap">
+                                    <button type="button" class="prosp-info-btn" aria-label="About Autonomy level">i</button>
+                                    <span class="prosp-info-pop" role="tooltip">
+                                        <strong>Autonomy level</strong>
+                                        <span class="prosp-info-lead">Controls how much freedom prospection has to act on suggestions.</span>
+                                        <span class="prosp-info-list">
+                                            <span><b>Off</b> — Disabled; no background passes run.</span>
+                                            <span><b>Low</b> — Proposes actions only; nothing executes without you.</span>
+                                            <span><b>Medium</b> — Auto-runs read-only prep (Tier 0); reversible &amp; outbound actions wait for you.</span>
+                                            <span><b>High</b> — Auto-runs Tier 0 &amp; Tier 1 reversible actions; Tier 2 outbound/destructive actions always ask first.</span>
+                                            <span><b>Ultra</b> — High autonomy plus recurring habit prediction.</span>
+                                        </span>
+                                    </span>
+                                </span>
+                            </span>
+                            <select name="level" id="pf-level" {% if read_only %}disabled{% endif %}>
+                                <option value="off">Off</option>
+                                <option value="low">Low (propose only)</option>
+                                <option value="medium">Medium (auto-run Tier 0)</option>
+                                <option value="high">High (auto-run Tier 0 + Tier 1)</option>
+                                <option value="ultra">Ultra (High + habit prediction)</option>
+                            </select>
+                        </div>
+                        <div class="prosp-field">
+                            <span class="prosp-label-row">
+                                <label for="pf-tick-mode">Trigger (tick mode)</label>
+                                <span class="prosp-info-wrap prosp-info-wrap--right">
+                                    <button type="button" class="prosp-info-btn" aria-label="About Trigger mode">i</button>
+                                    <span class="prosp-info-pop" role="tooltip">
+                                        <strong>Trigger (tick mode)</strong>
+                                        <span class="prosp-info-lead">Controls when prospection passes fire (always capped by your daily token budget).</span>
+                                        <span class="prosp-info-list">
+                                            <span><b>Event</b> — Fires after turns, important memory writes, compaction, or session end. Best default.</span>
+                                            <span><b>Clock</b> — Runs periodically on the clock interval for time-bound tasks.</span>
+                                            <span><b>Async</b> — Continuous background worker that re-evaluates only when memory inputs change.</span>
+                                        </span>
+                                    </span>
+                                </span>
+                            </span>
+                            <select name="tick_mode" id="pf-tick-mode" {% if read_only %}disabled{% endif %}>
+                                <option value="event">Event (change-driven)</option>
+                                <option value="clock">Clock (periodic)</option>
+                                <option value="async">Async (background worker)</option>
+                            </select>
+                        </div>
+                        <label class="prosp-field">
+                            <span>Daily token budget</span>
+                            <input type="number" name="token_budget_per_day" id="pf-token-budget" min="0" step="1000" {% if read_only %}disabled{% endif %}>
+                        </label>
+                        <label class="prosp-field">
+                            <span>Clock interval (min)</span>
+                            <input type="number" name="clock_interval_minutes" id="pf-clock-interval" min="1" step="1" {% if read_only %}disabled{% endif %}>
+                        </label>
+                        <label class="prosp-field">
+                            <span>Min score (0–1)</span>
+                            <input type="number" name="min_score" id="pf-min-score" min="0" max="1" step="0.05" {% if read_only %}disabled{% endif %}>
+                        </label>
+                        <label class="prosp-field">
+                            <span>Top-k surfaced</span>
+                            <input type="number" name="top_k_to_main_thread" id="pf-top-k" min="0" max="10" step="1" {% if read_only %}disabled{% endif %}>
+                        </label>
+                        <label class="prosp-field">
+                            <span>Max seeds / pass</span>
+                            <input type="number" name="max_seeds_per_pass" id="pf-max-seeds" min="1" max="12" step="1" {% if read_only %}disabled{% endif %}>
+                        </label>
+                        <label class="prosp-field">
+                            <span>Default expiry (hours)</span>
+                            <input type="number" name="default_expiry_hours" id="pf-expiry" min="1" max="720" step="1" {% if read_only %}disabled{% endif %}>
+                        </label>
+                        <label class="prosp-field">
+                            <span>Daily evaluations</span>
+                            <input type="number" name="daily_evaluations" id="pf-daily-evals" min="1" max="500" step="1" {% if read_only %}disabled{% endif %}>
+                        </label>
+                        <label class="prosp-field">
+                            <span>Daily actions</span>
+                            <input type="number" name="daily_actions" id="pf-daily-actions" min="0" max="200" step="1" {% if read_only %}disabled{% endif %}>
+                        </label>
+                        <label class="prosp-field">
+                            <span>Cooldown (sec)</span>
+                            <input type="number" name="cooldown_seconds" id="pf-cooldown" min="0" max="86400" step="10" {% if read_only %}disabled{% endif %}>
+                        </label>
+                        <label class="prosp-field">
+                            <span>Auto-promote after</span>
+                            <input type="number" name="auto_after" id="pf-auto-after" min="0" max="20" step="1" {% if read_only %}disabled{% endif %}>
+                        </label>
+                    </div>
+
+                    <fieldset class="prosp-triggers">
+                        <legend>Event triggers</legend>
+                        <label class="prosp-check"><input type="checkbox" name="event_trigger" value="turn_end" {% if read_only %}disabled{% endif %}> Turn end</label>
+                        <label class="prosp-check"><input type="checkbox" name="event_trigger" value="memory_write_important" {% if read_only %}disabled{% endif %}> Important memory write</label>
+                        <label class="prosp-check"><input type="checkbox" name="event_trigger" value="compaction" {% if read_only %}disabled{% endif %}> Context compaction</label>
+                        <label class="prosp-check"><input type="checkbox" name="event_trigger" value="session_end" {% if read_only %}disabled{% endif %}> Session end</label>
+                    </fieldset>
+
+                    <div class="prosp-toggles">
+                        <label class="prosp-check"><input type="checkbox" id="pf-adaptive-budget" {% if read_only %}disabled{% endif %}> Adaptive token budget</label>
+                        <label class="prosp-check"><input type="checkbox" id="pf-surface" {% if read_only %}disabled{% endif %}> Surface prospects at turn boundaries</label>
+                        <label class="prosp-check"><input type="checkbox" id="pf-shadow" {% if read_only %}disabled{% endif %}> Shadow mode (log only, do not surface or auto-run)</label>
+                        <label class="prosp-check"><input type="checkbox" id="pf-scan" {% if read_only %}disabled{% endif %}> Scan read-only tools for new signals</label>
+                        <label class="prosp-check"><input type="checkbox" id="pf-external" {% if read_only %}disabled{% endif %}> Allow Tier 2 outbound proposals (still requires approval)</label>
+                        <label class="prosp-check"><input type="checkbox" id="pf-predict" {% if read_only %}disabled{% endif %}> Predict recurring habits (experimental)</label>
+                    </div>
+
+                    <div class="prosp-form-foot">
+                        <span class="prosp-form-note" id="prosp-policy-note"></span>
+                        <button type="submit" class="btn btn-primary" id="prosp-policy-save" {% if read_only %}disabled{% endif %}>Save policy</button>
+                    </div>
+                </form>
+            </section>
+
+            <section class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h2 class="panel-title">Factored capabilities</h2>
+                        <p class="panel-description">Live tools, saved workflows, and skills exposed to the recombiner, with deterministic risk tiers.</p>
+                    </div>
+                    <span class="pill" id="prosp-caps-count">0</span>
+                </div>
+                <div class="prosp-caps" id="prosp-caps">
+                    <p class="prosp-empty">Loading capabilities…</p>
+                </div>
+            </section>
+        </aside>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/agent-prospection.js?v=5" defer></script>{% endblock %}

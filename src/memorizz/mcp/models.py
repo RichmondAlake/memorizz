@@ -13,10 +13,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .errors import MCPConfigurationError
 
-MCPTransport = Literal["stdio", "streamable_http", "sse"]
+MCPTransport = Literal["stdio", "streamable_http", "sse", "builtin"]
 MCPAuthType = Literal["none", "bearer", "oauth"]
 
 _SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+def valid_name(value: Any) -> bool:
+    """Whether ``value`` can name a server or a connector."""
+    return bool(_SERVER_NAME_RE.fullmatch(str(value or "").strip()))
 
 
 class MCPAuthConfig(BaseModel):
@@ -53,6 +58,11 @@ class MCPServerConfig(BaseModel):
     command: Optional[str] = None
     args: List[str] = Field(default_factory=list)
     cwd: Optional[str] = None
+    # A server MemoRizz runs in-process (``transport="builtin"``), e.g. "linkedin".
+    builtin: Optional[str] = None
+    # The account-level connector this server comes from. Its location and
+    # sign-in are the connector's; the rest (tools, approval) is the agent's.
+    connector: Optional[str] = None
     env_keys: List[str] = Field(default_factory=list)
     header_names: List[str] = Field(default_factory=list)
     timeout: int = Field(default=30, ge=1, le=300)
@@ -112,14 +122,33 @@ class MCPServerConfig(BaseModel):
                 result.append(text)
         return result
 
+    @field_validator("connector", "builtin", mode="before")
+    @classmethod
+    def _validate_reference(cls, value: Any) -> Optional[str]:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        if not _SERVER_NAME_RE.fullmatch(text):
+            raise ValueError(f"'{text}' is not a valid connector name")
+        return text
+
     @model_validator(mode="after")
     def _validate_transport_fields(self) -> "MCPServerConfig":
-        if self.transport == "stdio":
+        if self.transport == "builtin":
+            if not self.builtin:
+                raise ValueError("builtin transport requires builtin")
+            self.url = None
+            self.command = None
+            self.args = []
+            self.cwd = None
+        elif self.transport == "stdio":
             if not self.command or not self.command.strip():
                 raise ValueError("stdio transport requires command")
             self.command = self.command.strip()
             self.url = None
+            self.builtin = None
         else:
+            self.builtin = None
             if not self.url or not self.url.strip():
                 raise ValueError(f"{self.transport} transport requires url")
             self.url = self.url.strip()

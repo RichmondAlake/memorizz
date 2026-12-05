@@ -74,7 +74,8 @@ def test_inbox_lists_approvals_for_this_stores_agents_only(store, client):
     assert data["count"] == 3
     assert titles["1 harness run waiting for approval"]["href"] == "/harnesses"
     mcp = titles["2 MCP tool calls waiting for approval"]
-    assert mcp["href"] == "/mcp?agent_id=agent-1"
+    # Decided in the playground, which lists the agent's pending approvals.
+    assert mcp["href"] == "/agents/agent-1/playground"
     assert mcp["detail"] == "Asked for by Support."
     assert (
         titles["1 tool call waiting for approval"]["href"]

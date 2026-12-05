@@ -238,7 +238,8 @@ def test_a_turn_that_needs_notion_offers_to_connect_it(session, monkeypatch):
     assert [s["name"] for s in saved] == ["notion"]
     assert any("notion" in name for name in agent.tool_manager.list_tools())
     text = session.out.getvalue()
-    assert "Added Notion to this agent." in text
+    assert "Connected Notion for your account and switched it on" in text
+    assert agent.mcp_servers[0]["connector"] == "notion"
     assert "Notion connected · 1 tools" in text
 
     connect.offer(session, ["notes"])  # asked once per session
@@ -315,3 +316,106 @@ def test_the_repl_offers_after_the_answer(monkeypatch):
     monkeypatch.setattr(connect, "offer", lambda s, ids: offered.append(list(ids)))
     repl._stream_turn(session, "can you connect to notion?")
     assert offered == [["notes", "notes"]]
+
+
+# ------------------------------------------------------------- connectors
+
+
+def _new_session():
+    from memorizz import MemAgent
+
+    agent = MemAgent(memory_provider=False, auto_register=False)
+    console, out = _console()
+    return SimpleNamespace(
+        agent=agent, provider=None, console=console, out=out, offered_capabilities=set()
+    )
+
+
+def test_a_token_service_asks_for_the_token_once_for_every_agent(session, monkeypatch):
+    from memorizz.mcp import connectors
+
+    asked = []
+    monkeypatch.setattr(
+        connect.getpass, "getpass", lambda prompt: asked.append(prompt) or "ghp_secret"
+    )
+    tools = [{"name": "search_code", "inputSchema": {"type": "object"}}]
+    monkeypatch.setattr(session.agent.mcp_manager, "cached_tools", lambda name: tools)
+    assert connect.connect(session, "github") is True
+    assert asked == ["Paste your GitHub personal access token (Enter cancels): "]
+    assert connectors.get("github") is not None
+    assert "ghp_secret" not in str(session.agent.mcp_servers)
+
+    other = _new_session()
+    try:
+        monkeypatch.setattr(other.agent.mcp_manager, "cached_tools", lambda name: tools)
+        assert connect.connect(other, "github") is True
+        assert len(asked) == 1  # the second agent uses the same token
+        assert "Switched GitHub on for this agent." in other.out.getvalue()
+        assert other.agent.mcp_servers[0]["connector"] == "github"
+    finally:
+        other.agent.close()
+
+
+def test_a_service_that_needs_your_app_explains_the_setup(session):
+    assert connect.connect(session, "linkedin") is False
+    text = session.out.getvalue()
+    assert "your own LinkedIn app" in text
+    assert (
+        "memorizz connectors add linkedin --client-id <id> --client-secret <secret>"
+        in text
+    )
+    assert catalog.DEFAULT_REDIRECT_URI in text
+    assert session.agent.mcp_servers == []
+
+    assert connect.connect(session, "twitter") is False
+    assert "memorizz connectors add x --client-id <id> [--client-secret <secret>]" in (
+        session.out.getvalue()
+    )
+
+
+def test_the_connectors_commands(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+
+    from memorizz.cli.app import app
+    from memorizz.mcp import connectors
+
+    runner = CliRunner()
+    env = {"MEMORIZZ_HOME": str(tmp_path)}
+    presets = runner.invoke(app, ["connectors", "presets"], env=env)
+    assert presets.exit_code == 0 and "linkedin" in presets.output
+
+    added = runner.invoke(
+        app,
+        ["connectors", "add", "github", "--token", "ghp_secret", "--no-enable"],
+        env=env,
+    )
+    assert added.exit_code == 0, added.output
+    assert "Connected GitHub as github" in added.output
+    listed = runner.invoke(app, ["connectors", "list", "--json"], env=env)
+    row = json.loads(listed.output)["connectors"][0]
+    assert row["name"] == "github" and row["ready"] is True
+
+    linkedin = runner.invoke(
+        app,
+        ["connectors", "add", "linkedin", "--client-id", "li-app", "--no-enable"],
+        env=env,
+    )
+    assert linkedin.exit_code == 0, linkedin.output
+    assert "memorizz connectors login linkedin" in linkedin.output
+
+    # `memorizz mcp add --preset` works for a built-in connector too.
+    mcp_add = runner.invoke(
+        app,
+        ["mcp", "add", "linkedin", "--preset", "linkedin", "--client-id", "li-app"],
+        env=env,
+    )
+    assert mcp_add.exit_code == 0, mcp_add.output
+    assert "connector linkedin" in " ".join(mcp_add.output.split())
+
+    out = runner.invoke(app, ["connectors", "logout", "github"], env=env)
+    assert out.exit_code == 0 and "Signed out of github" in out.output
+    removed = runner.invoke(app, ["connectors", "remove", "github", "-y"], env=env)
+    assert removed.exit_code == 0, removed.output
+    assert connectors.get("github") is None
+    missing = runner.invoke(app, ["connectors", "login", "github"], env=env)
+    assert missing.exit_code == 1 and "No connector named 'github'" in missing.output

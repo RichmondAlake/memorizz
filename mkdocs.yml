@@ -23,7 +23,7 @@ nav:
       - Safe Parallel Delegation: guides/delegation.md
       - Tools, Safety & Approvals: guides/tools-and-approvals.md
       - Scheduled Automations: guides/automations.md
-      - Proactive Agents: guides/proactive-agents.md
+      - Prospection Loop: guides/prospection.md
       - Voice: guides/voice.md
       - An Agent's Own Source: guides/self-source.md
       - Agent Modes:
@@ -31,6 +31,7 @@ nav:
           - Workflow: use-cases/workflow-mode.md
           - Deep Research: use-cases/deep-research-mode.md
       - MCP Integrations:
+          - Connectors: guides/connectors.md
           - Connect to MCP Servers: guides/mcp-connectivity.md
           - Expose MemoRizz as an MCP Server: guides/mcp-server.md
           - Muse, Grok Bot and ChatGPT dots: guides/cloud-apps.md

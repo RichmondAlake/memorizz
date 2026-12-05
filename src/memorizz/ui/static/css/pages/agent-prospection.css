@@ -1,0 +1,600 @@
+/* Dedicated per-agent Prospection Loop inspector, queue, metrics, and policy page. */
+
+.prosp-notice {
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    font-size: 13px;
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-primary) 12%, var(--bg-card, var(--bg-secondary)));
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, var(--border-color));
+    border-radius: 10px;
+}
+.prosp-notice[data-tone="error"] {
+    background: color-mix(in srgb, #ef4444 12%, var(--bg-card, var(--bg-secondary)));
+    border-color: color-mix(in srgb, #ef4444 38%, var(--border-color));
+}
+
+.prosp-off-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px 20px;
+}
+.prosp-off-head .panel-title { margin: 0 0 6px; }
+.prosp-off-head .panel-description { margin: 0; max-width: 66ch; }
+
+/* KPI strip styling & progress bar */
+#prosp-kpis {
+    border: 0;
+    background: var(--bg-card, var(--bg-secondary));
+    border-radius: 14px;
+    margin-bottom: 18px;
+}
+#prosp-kpis .kpi {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    padding: 18px 20px;
+}
+#prosp-kpis .kpi-value {
+    font-size: 22px;
+    white-space: nowrap;
+}
+#prosp-kpis .kpi-note {
+    margin-top: 3px;
+}
+.prosp-kpi-bar {
+    width: 100%;
+    height: 4px;
+    margin-top: 10px;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+    border-radius: 999px;
+}
+.prosp-kpi-bar > span {
+    display: block;
+    height: 100%;
+    background: var(--accent-primary);
+    border-radius: inherit;
+    transition: width 0.2s ease;
+}
+.prosp-kpi-bar > span.is-warn { background: #f59e0b; }
+.prosp-kpi-bar > span.is-full { background: #ef4444; }
+
+/* Main 2-column layout */
+.prosp-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
+    gap: 18px;
+    align-items: start;
+}
+@media (max-width: 1040px) {
+    .prosp-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.prosp-main, .prosp-side {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+}
+
+.prosp-head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.prosp-select-sm {
+    max-width: 190px;
+    height: 30px;
+    padding: 0 8px;
+    color: var(--text-primary);
+    font-size: 12px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 7px;
+}
+.prosp-btn-danger {
+    color: #ef4444;
+    border-color: color-mix(in srgb, #ef4444 35%, var(--border-color));
+}
+.prosp-btn-danger:hover:not(:disabled) {
+    background: color-mix(in srgb, #ef4444 12%, transparent);
+}
+
+/* Status filters (borderless soft pills) */
+.prosp-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 12px 0 14px;
+}
+.prosp-filter {
+    padding: 5px 11px;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    background: transparent;
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color 0.12s ease, background 0.12s ease;
+}
+.prosp-filter:hover {
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+}
+.prosp-filter.is-active {
+    color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 15%, transparent);
+}
+
+/* Prospect cards (borderless, calm, visually friendly) */
+.prosp-queue {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.prosp-empty {
+    margin: 8px 0;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+.prosp-card {
+    padding: 14px 16px;
+    background: var(--bg-secondary);
+    border: 0;
+    border-radius: 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    transition: background 0.14s ease, opacity 0.14s ease;
+}
+.prosp-card:hover {
+    background: color-mix(in srgb, var(--bg-hover, var(--bg-tertiary)) 72%, var(--bg-secondary));
+}
+.prosp-card[data-status="rejected"],
+.prosp-card[data-status="expired"],
+.prosp-card[data-status="stale"] {
+    opacity: 0.72;
+}
+.prosp-card[data-status="rejected"]:hover,
+.prosp-card[data-status="expired"]:hover,
+.prosp-card[data-status="stale"]:hover {
+    opacity: 1;
+}
+.prosp-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+}
+.prosp-card-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+.prosp-card-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--text-muted);
+}
+.prosp-card[data-status="proposed"] .prosp-card-dot { background: var(--accent-primary); }
+.prosp-card[data-status="proposed"] .prosp-card-status { color: var(--accent-primary); }
+.prosp-card[data-status="awaiting_approval"] .prosp-card-dot { background: var(--accent-warning, #f59e0b); }
+.prosp-card[data-status="awaiting_approval"] .prosp-card-status { color: var(--accent-warning, #f59e0b); }
+.prosp-card[data-status="executed"] .prosp-card-dot,
+.prosp-card[data-status="accepted"] .prosp-card-dot { background: var(--accent-secondary, #22c55e); }
+.prosp-card[data-status="executed"] .prosp-card-status,
+.prosp-card[data-status="accepted"] .prosp-card-status { color: var(--accent-secondary, #22c55e); }
+.prosp-card[data-status="failed"] .prosp-card-dot { background: var(--accent-danger, #ef4444); }
+.prosp-card[data-status="failed"] .prosp-card-status { color: var(--accent-danger, #ef4444); }
+.prosp-card-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.prosp-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary, var(--text-muted));
+    background: color-mix(in srgb, var(--text-muted) 13%, transparent);
+    border: 0;
+    border-radius: 999px;
+}
+.prosp-badge--tier0 {
+    color: var(--accent-secondary, #22c55e);
+    background: color-mix(in srgb, var(--accent-secondary, #22c55e) 14%, transparent);
+}
+.prosp-badge--tier1 {
+    color: var(--accent-warning, #d97706);
+    background: color-mix(in srgb, var(--accent-warning, #f59e0b) 14%, transparent);
+}
+.prosp-badge--tier2 {
+    color: var(--accent-danger, #ef4444);
+    background: color-mix(in srgb, var(--accent-danger, #ef4444) 14%, transparent);
+}
+.prosp-badge--tool {
+    font-family: var(--console-mono, ui-monospace, monospace);
+    color: var(--text-secondary);
+    background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+}
+.prosp-badge--outcome {
+    color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 13%, transparent);
+}
+.prosp-card-time {
+    font-size: 11.5px;
+    color: var(--text-muted);
+}
+.prosp-card-title {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.35;
+}
+.prosp-card-message {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-secondary, var(--text-muted));
+    line-height: 1.5;
+}
+.prosp-card-result {
+    margin: 2px 0 0;
+    padding: 9px 11px;
+    font-size: 12px;
+    font-family: var(--console-mono, ui-monospace, monospace);
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text-secondary, var(--text-primary));
+    background: color-mix(in srgb, var(--bg-primary) 65%, transparent);
+    border: 0;
+    border-radius: 9px;
+}
+.prosp-card-more {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.prosp-card-more summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+}
+.prosp-card-more summary::-webkit-details-marker { display: none; }
+.prosp-card-more summary::before {
+    content: "▸";
+    font-size: 10px;
+    transition: transform 0.12s ease;
+}
+.prosp-card-more[open] summary::before {
+    transform: rotate(90deg);
+}
+.prosp-card-more summary:hover {
+    color: var(--text-primary);
+}
+.prosp-card-more-body {
+    margin-top: 7px;
+    padding-top: 7px;
+    border-top: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.prosp-card-more-body strong {
+    color: var(--text-secondary);
+    font-weight: 500;
+}
+.prosp-card-details summary {
+    font-size: 12px;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+.prosp-card-meta {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+}
+.prosp-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+    margin-top: 4px;
+}
+.prosp-card-actions .btn {
+    border: 0;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+    color: var(--text-secondary);
+}
+.prosp-card-actions .btn:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--text-muted) 22%, transparent);
+}
+.prosp-card-actions .btn-primary {
+    background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
+    color: var(--accent-primary);
+}
+.prosp-card-actions .btn-primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-primary) 28%, transparent);
+    color: var(--accent-primary);
+}
+
+/* Seed weights table */
+.prosp-table-wrap { overflow-x: auto; }
+.prosp-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+}
+.prosp-table th, .prosp-table td {
+    padding: 8px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--border-color);
+}
+.prosp-table th {
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.prosp-table td:not(:first-child) {
+    font-family: var(--console-mono, ui-monospace, monospace);
+}
+.prosp-empty-cell {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 16px !important;
+}
+
+/* Policy form */
+.prosp-policy-form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.prosp-field-grid {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+@media (max-width: 560px) {
+    .prosp-field-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.prosp-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+.prosp-field > span {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+.prosp-label-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+.prosp-label-row label {
+    margin: 0;
+    cursor: pointer;
+}
+.prosp-info-wrap {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+}
+.prosp-info-btn {
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+    color: var(--text-muted);
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 10px;
+    font-style: italic;
+    font-weight: 700;
+    line-height: 1;
+    cursor: help;
+    transition: background 0.12s ease, color 0.12s ease;
+}
+.prosp-info-btn:hover,
+.prosp-info-btn:focus-visible {
+    outline: none;
+    background: color-mix(in srgb, var(--accent-primary) 22%, transparent);
+    color: var(--accent-primary);
+}
+.prosp-info-pop {
+    position: absolute;
+    top: 22px;
+    left: 0;
+    right: 0;
+    z-index: 60;
+    padding: 11px 13px;
+    background: var(--bg-card, var(--bg-primary));
+    border: 0;
+    border-radius: 11px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36), 0 2px 8px rgba(0, 0, 0, 0.22);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(-2px);
+    transition: opacity 0.13s ease, transform 0.13s ease, visibility 0.13s ease;
+}
+body.theme-light .prosp-info-pop {
+    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+.prosp-info-wrap:hover .prosp-info-pop,
+.prosp-info-wrap:focus-within .prosp-info-pop {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0);
+}
+.prosp-info-pop strong {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.prosp-info-lead {
+    color: var(--text-muted);
+}
+.prosp-info-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 4px;
+    border-top: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+}
+.prosp-info-list b {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+.prosp-field input,
+.prosp-field select {
+    width: 100%;
+    height: 36px;
+    padding: 0 10px;
+    color: var(--text-primary);
+    font-size: 13px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+.prosp-field input:focus-visible,
+.prosp-field select:focus-visible {
+    outline: none;
+    border-color: var(--accent-primary);
+}
+.prosp-triggers {
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 9px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px 10px;
+}
+.prosp-triggers legend {
+    padding: 0 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+.prosp-toggles {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.prosp-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+.prosp-check input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--accent-primary);
+}
+.prosp-form-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 4px;
+}
+.prosp-form-note {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+/* Capabilities panel */
+.prosp-caps {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.prosp-cap-group-title {
+    margin: 0 0 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+}
+.prosp-cap-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.prosp-cap-item {
+    padding: 9px 11px;
+    background: var(--bg-secondary);
+    border: 0;
+    border-radius: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.prosp-cap-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.prosp-cap-head code {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.prosp-cap-desc {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.4;
+}
+.prosp-cap-params {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--console-mono, ui-monospace, monospace);
+}

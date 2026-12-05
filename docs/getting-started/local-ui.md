@@ -44,8 +44,8 @@ The Memorizz local UI gives you a browser-based workflow for connecting to your 
   thresholds, reflection). Each agent's form has a *Forgetting (per-agent
   overrides)* group for the same values.
 - Create agents from templates (productivity, project management, personal
-  finance, research, customer support, writing, study coach) or from your
-  own, and see the
+  finance, research, networking, customer support, writing, study coach) or
+  from your own, and see the
   configuration and its Python SDK equivalent as you edit (see
   [Creating agents](#creating-agents)).
 - Set the agent's background model (summaries, compaction and consolidation),
@@ -403,6 +403,7 @@ anything first. **Start blank** clears it again.
 | Project management assistant | Runs projects in your Notion over MCP: a tasks database with a kanban board, timeline and per-person views, sprints, a RAID log and status reports. Asks before every change, shows a snapshot of each page it makes, and has learning on. |
 | Personal finance assistant | Budgets, bills and savings goals with the arithmetic shown; background consolidation keeps figures current. Gives general information, not investment advice, and never stores card or account numbers. |
 | Research assistant | Web search with citations when a Tavily, Firecrawl or Exa key is set; tool-result cache. |
+| Networking agent | Reads your public profiles and posts, represents you to other agents (in the Simuground, say), remembers who it met and suggests who to follow up with. Says it is an AI, makes no commitments and never sends anything itself. Web search, memory routing and prospection at Low (it proposes, you decide) on. |
 | Customer support agent | Answers from the knowledge base; every conversation sealed, so one customer's details never reach another; no automations. |
 | Writing partner | Drafts and edits in your voice and learns your style. |
 | Study coach | Explains, quizzes and brings back what you got wrong. |

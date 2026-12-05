@@ -1,15 +1,18 @@
 /* Find MCP servers and agent skills, and attach them to an agent.
  *
- * Shared by the MCP connections, skills and playground pages. Markup:
- *   <div data-catalog="mcp|skills" data-agent-id="...">
+ * Shared by the Connectors, skills and playground pages. Markup:
+ *   <div data-catalog="mcp|skills" data-agent-id="..." [data-target="connectors"]>
  *     <div data-catalog-form><input type="search"><button type="button">Search</button></div>
  *     <p data-catalog-status></p>
  *     <ul data-catalog-results></ul>
  *     <button data-catalog-more hidden>More results</button>
  *   </div>
  * Nothing is attached until the user presses Attach; secrets go straight to
- * the encrypted credential store through the MCP API. There are no <form>
- * elements, so the catalog can sit inside another form (the playground's).
+ * the encrypted credential store. An MCP server becomes a connector (signed
+ * in once for every agent) and, given an agent, is switched on for it. With
+ * data-target="connectors" no agent is needed and the built-in presets are
+ * left to the page's own gallery. There are no <form> elements, so the
+ * catalog can sit inside another form (the playground's).
  */
 (function () {
     'use strict';
@@ -96,13 +99,15 @@
             return postJson('/api/mcp/catalog/auth', { url }).then(body => body.auth).catch(() => 'none');
         },
         attachPreset(agentId, key, extra) {
-            return postJson(`/api/mcp/agents/${enc(agentId)}/presets/${enc(key)}`, extra);
+            return postJson(`/api/connectors/presets/${enc(key)}`, { ...(extra || {}), agent_id: agentId || '' });
         },
         attachServer(agentId, config) {
-            return postJson(`/api/mcp/agents/${enc(agentId)}/servers`, config);
+            return postJson('/api/connectors', { config, title: config.title || config.name, agent_id: agentId || '' });
         },
         async signIn(agentId, name) {
-            const body = await postJson(`/api/mcp/agents/${enc(agentId)}/servers/${enc(name)}/authorize`);
+            // Back to this page afterwards (the playground), or to the connector.
+            const returnTo = agentId ? `${window.location.pathname}${window.location.search}` : `/connectors?connector=${enc(name)}`;
+            const body = await postJson(`/api/connectors/${enc(name)}/authorize`, { return_to: returnTo });
             if (body.already_authenticated) return 'already';
             if (!body.authorization_url) throw new Error(body.message || 'Authorization URL was not returned');
             window.location.assign(body.authorization_url);
@@ -199,7 +204,7 @@
 
         const status = node('p', 'catalog-form-status');
         status.setAttribute('role', 'status');
-        const submit = button(context.agentName ? `Attach to ${context.agentName}` : 'Attach', 'btn btn-primary btn-sm');
+        const submit = button(attachLabel(context), 'btn btn-primary btn-sm');
         submit.dataset.mutates = '';
         const actions = node('div', 'catalog-actions');
         actions.append(submit, status);
@@ -226,6 +231,11 @@
         return form;
     }
 
+    function attachLabel(context) {
+        if (context.connectors) return 'Connect';
+        return context.agentName ? `Connect for ${context.agentName}` : 'Connect';
+    }
+
     function presetForm(preset, context) {
         const form = node('div', 'catalog-attach');
         form.appendChild(node('p', 'form-hint', preset.setup));
@@ -233,13 +243,15 @@
         form.appendChild(field('Connection name', nameInput));
         const clientId = textInput('');
         const clientSecret = textInput('', { secret: true });
+        const token = textInput('', { secret: true });
         if (preset.needs_client) {
-            form.appendChild(field('OAuth client ID', clientId, `Register ${callbackUrl()} as a redirect URI.`));
-            form.appendChild(field('OAuth client secret', clientSecret, 'Encrypted at rest.'));
+            form.appendChild(field(`${preset.client || 'OAuth'} client ID`, clientId, `Register ${callbackUrl()} as a redirect URI.`));
+            if (preset.client_secret !== 'none') form.appendChild(field(`${preset.client || 'OAuth'} client secret`, clientSecret, 'Encrypted at rest.'));
         }
+        if (preset.auth === 'bearer') form.appendChild(field(preset.token || 'Token', token, 'Encrypted at rest.'));
         const status = node('p', 'catalog-form-status');
         status.setAttribute('role', 'status');
-        const submit = button(context.agentName ? `Attach to ${context.agentName}` : 'Attach', 'btn btn-primary btn-sm');
+        const submit = button(attachLabel(context), 'btn btn-primary btn-sm');
         submit.dataset.mutates = '';
         const actions = node('div', 'catalog-actions');
         actions.append(submit, link('Setup guide', preset.docs), status);
@@ -253,6 +265,7 @@
                     name: nameInput.value.trim(),
                     client_id: clientId.value.trim(),
                     client_secret: clientSecret.value.trim(),
+                    token: token.value.trim(),
                 });
                 attached(form, body.server, context);
             } catch (error) {
@@ -267,11 +280,11 @@
     function attached(form, server, context) {
         form.textContent = '';
         const done = node('div', 'catalog-done');
-        done.appendChild(node('p', '', `Attached ${server.name}.`));
+        done.appendChild(node('p', '', context.agentId ? `Connected ${server.name} and switched it on for ${context.agentName || 'this agent'}.` : `Connected ${server.name}.`));
         const auth = (server.auth || {}).type;
-        if (auth === 'oauth') {
+        if (auth === 'oauth' && !server.authenticated) {
             const signIn = button(`Sign in to ${server.name}`, 'btn btn-primary btn-sm');
-            const note = node('p', 'form-hint', 'Opens the provider’s sign-in page and returns to MCP connections.');
+            const note = node('p', 'form-hint', 'Opens the provider’s sign-in page and comes back here. Every agent that uses it shares this sign-in.');
             signIn.addEventListener('click', async () => {
                 signIn.disabled = true;
                 try {
@@ -309,11 +322,11 @@
         const head = node('div', 'catalog-item-head');
         const title = node('div', 'catalog-item-title');
         title.append(node('strong', '', preset.title), node('span', 'pill pill--info', 'Official'));
-        const pick = button('Attach');
+        const pick = button(context.connectors ? 'Connect' : 'Attach');
         pick.setAttribute('aria-expanded', 'false');
         pick.addEventListener('click', () => toggleForm(item, pick, () => presetForm(preset, context)));
         head.append(title, pick);
-        item.append(head, node('p', 'catalog-desc', preset.description), node('p', 'catalog-meta mono', preset.url));
+        item.append(head, node('p', 'catalog-desc', preset.description), node('p', 'catalog-meta mono', preset.url || 'Built into MemoRizz'));
         return item;
     }
 
@@ -409,12 +422,13 @@
             agentId: root.dataset.agentId || (options && options.agentId),
             agentName: root.dataset.agentName || (options && options.agentName) || '',
             onAttached: options && options.onAttached,
+            connectors: root.dataset.target === 'connectors',
         };
         let cursor = null;
         let query = '';
 
         async function run(append) {
-            if (!context.agentId) { status.textContent = 'Choose an agent first.'; return; }
+            if (!context.agentId && !context.connectors) { status.textContent = 'Choose an agent first.'; return; }
             status.textContent = !query ? ''
                 : kind === 'mcp' ? `Searching the MCP Registry for “${query}”… this can take up to a minute when the registry is busy.`
                 : `Searching for “${query}”…`;
@@ -429,12 +443,12 @@
                 }
                 const body = await mcp.search(query, append ? cursor : null);
                 if (!append) list.textContent = '';
-                (body.presets || []).forEach(preset => list.appendChild(presetItem(preset, context)));
+                if (!context.connectors) (body.presets || []).forEach(preset => list.appendChild(presetItem(preset, context)));
                 (body.servers || []).forEach(entry => list.appendChild(serverItem(entry, context)));
                 cursor = body.next_cursor || null;
                 if (more) more.hidden = !cursor;
                 const count = list.children.length;
-                status.textContent = !query ? 'Official servers. Search the MCP Registry for more.'
+                status.textContent = !query ? (context.connectors ? 'Search the MCP Registry for any other server.' : 'Official servers. Search the MCP Registry for more.')
                     : count ? `${count} result${count === 1 ? '' : 's'} for “${query}”. Registry servers are community-published.`
                     : `Nothing matched “${query}”.`;
             } catch (error) {

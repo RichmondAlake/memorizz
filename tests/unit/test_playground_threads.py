@@ -289,7 +289,12 @@ def test_rename_and_delete_a_conversation(ui, memory):
 
     deleted = ui.delete(f"{url}/t1")
     assert deleted.status_code == 200, deleted.text
-    assert deleted.json()["deleted"] == {"messages": 3, "summaries": 1, "tool_logs": 1}
+    assert deleted.json()["deleted"] == {
+        "messages": 3,
+        "summaries": 1,
+        "tool_logs": 1,
+        "prospects": 0,
+    }
     agent = _load_agent(agent_id)
     assert list(agent.memory_ids) == ["t2"]
     assert "t1" not in (agent.thread_titles or {})

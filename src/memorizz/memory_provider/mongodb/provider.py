@@ -68,6 +68,7 @@ _MONGO_USER_SCOPED_TYPES = frozenset(
         MemoryType.SEMANTIC_CACHE,
         MemoryType.ENTITY_MEMORY,
         MemoryType.TOOL_LOG,
+        MemoryType.PROSPECTS,
         MemoryType.SKILLBOX,
     }
 )
@@ -270,6 +271,7 @@ _PRESERVED_MONGO_ID_FIELDS = {
     MemoryType.SEMANTIC_CACHE: frozenset({"agent_id", "memory_id"}),
     MemoryType.SHARED_MEMORY: frozenset({"agent_id", "thread_id", "memory_id"}),
     MemoryType.TOOL_LOG: frozenset({"agent_id", "thread_id", "memory_id"}),
+    MemoryType.PROSPECTS: frozenset({"agent_id", "thread_id", "memory_id"}),
     MemoryType.TOOLBOX: frozenset({"agent_id", "tool_id"}),
     MemoryType.SKILLBOX: frozenset({"agent_id"}),
     MemoryType.WORKFLOW_MEMORY: frozenset({"agent_id", "workflow_id"}),
@@ -500,6 +502,7 @@ class MongoDBProvider(
         self.summaries_collection = self.db[MemoryType.SUMMARIES.value]
         self.semantic_cache_collection = self.db[MemoryType.SEMANTIC_CACHE.value]
         self.tool_log_collection = self.db[MemoryType.TOOL_LOG.value]
+        self.prospects_collection = self.db[MemoryType.PROSPECTS.value]
 
         # Track which vector indexes have been created
         self._vector_indexes_created = set()
@@ -942,6 +945,7 @@ class MongoDBProvider(
         self._create_memory_store(MemoryType.SHARED_MEMORY)
         self._create_memory_store(MemoryType.SUMMARIES)
         self._create_memory_store(MemoryType.TOOL_LOG)
+        self._create_memory_store(MemoryType.PROSPECTS)
 
     def _create_memory_store(self, memory_store_type: MemoryType) -> None:
         """
@@ -1094,6 +1098,25 @@ class MongoDBProvider(
                 {"expireAfterSeconds": 0},
             ),
         ],
+        MemoryType.PROSPECTS: [
+            (
+                "prospects_agent_user_status",
+                [("agent_id", 1), ("user_id", 1), ("status", 1)],
+            ),
+            (
+                "prospects_id_unique",
+                [("prospect_id", 1)],
+                {"unique": True, "sparse": True},
+            ),
+            (
+                "prospects_dedup_key",
+                [("agent_id", 1), ("user_id", 1), ("dedup_key", 1)],
+            ),
+            (
+                "prospects_expires_at",
+                [("expires_at", 1)],
+            ),
+        ],
     }
 
     def _ensure_unique_agent_ids(self) -> None:
@@ -1119,6 +1142,14 @@ class MongoDBProvider(
                 type(exc).__name__,
             )
 
+    def _prospects_collection_or_none(self):
+        # pymongo collections refuse truth tests (bool() raises), so compare
+        # with None rather than using ``or``.
+        collection = getattr(self, "prospects_collection", None)
+        if collection is None and hasattr(self, "db"):
+            collection = self._collection(MemoryType.PROSPECTS)
+        return collection
+
     def _ensure_btree_indexes(self) -> None:
         """Create missing btree indexes for hot-path queries.
 
@@ -1136,6 +1167,7 @@ class MongoDBProvider(
             MemoryType.ENTITY_MEMORY: self.entity_memory_collection,
             MemoryType.SUMMARIES: self.summaries_collection,
             MemoryType.SEMANTIC_CACHE: self.semantic_cache_collection,
+            MemoryType.PROSPECTS: self._prospects_collection_or_none(),
         }
         for memory_type, specs in self._BTREE_INDEX_SPECS.items():
             collection = collections_by_type.get(memory_type)
@@ -1266,6 +1298,20 @@ class MongoDBProvider(
             if existing:
                 collection.replace_one({"_id": existing["_id"]}, data)
                 return existing["_id"]
+
+        if memory_type == MemoryType.PROSPECTS and data.get("prospect_id"):
+            logical_id = str(data["prospect_id"])
+            existing = collection.find_one(
+                {"$or": [{"_id": logical_id}, {"prospect_id": logical_id}]},
+                {"_id": 1},
+            )
+            if existing:
+                payload = {**data, "_id": existing["_id"]}
+                collection.replace_one({"_id": existing["_id"]}, payload)
+                return existing["_id"]
+            payload = {**data, "_id": logical_id}
+            collection.replace_one({"_id": logical_id}, payload, upsert=True)
+            return logical_id
 
         if "_id" in data:
             collection.replace_one({"_id": data["_id"]}, data, upsert=True)
@@ -1602,6 +1648,13 @@ class MongoDBProvider(
             if isinstance(query, dict):
                 return self.tool_log_collection.find(query, projection).limit(limit)
             return []
+        elif memory_store_type == MemoryType.PROSPECTS:
+            if isinstance(query, dict):
+                collection = self._collection(MemoryType.PROSPECTS)
+                if collection is None:
+                    return []
+                return collection.find(query, projection).limit(limit)
+            return []
         # Fall-through: unknown memory type — never return None implicitly,
         # which would break callers that ``len()`` the result.
         return []
@@ -1653,6 +1706,8 @@ class MongoDBProvider(
             # recent-logs hint shows the model in later turns.
             if doc is None and memory_store_type == MemoryType.TOOL_LOG:
                 doc = collection.find_one({"tool_log_id": str(id)}, projection)
+            if doc is None and memory_store_type == MemoryType.PROSPECTS:
+                doc = collection.find_one({"prospect_id": str(id)}, projection)
             if doc and memory_store_type == MemoryType.CONVERSATION_MEMORY:
                 self._normalize_legacy_fields(doc)
             return doc
@@ -2354,7 +2409,12 @@ class MongoDBProvider(
         # Delete using MongoDB _id only (string or ObjectId form)
         try:
             result = collection.delete_one(_mongo_id_predicate(id))
-            return result.deleted_count > 0
+            if result.deleted_count > 0:
+                return True
+            if memory_store_type == MemoryType.PROSPECTS:
+                result = collection.delete_one({"prospect_id": str(id)})
+                return result.deleted_count > 0
+            return False
         except Exception:
             pass
 
@@ -2911,6 +2971,20 @@ class MongoDBProvider(
             except Exception as e:
                 logger.error(f"Error updating semantic cache with id {id}: {e}")
                 return False
+        if memory_store_type == MemoryType.PROSPECTS:
+            try:
+                collection = self._collection(MemoryType.PROSPECTS)
+                if collection is None:
+                    return False
+                payload = {k: v for k, v in data.items() if k != "_id"}
+                result = collection.update_one(
+                    {"$or": [_mongo_id_predicate(id), {"prospect_id": str(id)}]},
+                    {"$set": payload},
+                )
+                return result.matched_count > 0
+            except Exception as e:
+                logger.error(f"Error updating prospect with id {id}: {e}")
+                return False
 
         # Get the appropriate collection
         collection = self._collection(memory_store_type)
@@ -3303,6 +3377,9 @@ class MongoDBProvider(
             # without a memory_id (personas, toolbox entries) are left alone.
             for memory_id in memagent.memory_ids or []:
                 self.delete_memory_units(memory_id, agent_id=agent_id)
+            prospects_col = self._prospects_collection_or_none()
+            if prospects_col is not None:
+                prospects_col.delete_many({"agent_id": str(agent_id)})
             self.shared_memory_collection.delete_many(
                 {
                     "record_type": "proactive_state",

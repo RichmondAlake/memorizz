@@ -5,7 +5,7 @@
 {% block body_attrs %} class="page-playground" data-sidebar-scope="playground" data-sidebar-default="collapsed"{% endblock %}
 
 {% block head %}
-<link rel="stylesheet" href="/static/css/playground.css?v=40">
+<link rel="stylesheet" href="/static/css/playground.css?v=44">
 <link rel="stylesheet" href="/static/css/pages/memory-evolution.css?v=8">
 <script src="/static/js/memory-evolution.js?v=8" defer></script>
 <script src="/static/js/context-history.js?v=2" defer></script>
@@ -18,7 +18,8 @@
 <script src="/static/js/playground-call.js?v=1" defer></script>
 <script src="/static/js/local-models.js?v=1"></script>
 <script src="/static/js/playground-timers.js?v=1" defer></script>
-<script src="/static/js/playground-proactive.js?v=4" defer></script>
+<script src="/static/js/playground-prospection.js?v=5" defer></script>
+<script src="/static/js/playground-traces.js?v=1" defer></script>
 <script src="/static/js/playground-displays.js?v=7"></script>
 <link rel="stylesheet" href="/static/css/pages/harnesses.css?v=31">
 <script src="/static/js/harness-trajectory.js?v=17"></script>
@@ -275,8 +276,8 @@
                 <h1><button type="button" class="pg-agent-name" id="pg-agent-name" data-mutates onclick="pgStartAgentRename()" title="Rename this agent"><span class="pg-agent-name-text">{{ agent_title }}</span><span class="sr-only"> (rename)</span><svg class="pg-agent-name-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></h1>
                 <button type="button" class="pg-model-chip" onclick="pgOpenSettingsGroup('model', 'cfg-llm-provider')" title="{{ llm_provider }} / {{ llm_model }} · change the model in Settings">{{ llm_model }}</button>
                 {% if self_aware %}<a class="pg-model-chip pg-aware-chip" href="/agents/{{ agent.agent_id }}/source" title="This agent can read and change its own code. Open its source, versions and fixes.">{{ self_aware_label }}</a>{% endif %}
-                {% set pro = proactive_badge(agent) %}
-                <button type="button" class="pg-model-chip pg-aware-chip pg-proactive-chip" id="pg-proactive-chip" data-level="{{ pro.level }}" title="{{ pro.title }}{% if pro.enabled %} Change the level below the conversation.{% endif %}"{% if not pro.enabled %} hidden{% endif %}>{{ pro.label }}</button>
+                {% set pro = prospection_badge(agent) %}
+                <button type="button" class="pg-model-chip pg-aware-chip pg-prospection-chip" id="pg-prospection-chip" data-level="{{ pro.level }}" title="{{ pro.title }}{% if pro.enabled %} Change settings below the conversation.{% endif %}"{% if not pro.enabled %} hidden{% endif %}>{{ pro.label }}</button>
             </div>
             <div class="pg-topbar-actions">
                 <form method="post" action="/agents/{{ agent.agent_id }}/favorite" class="playground-favorite-form">
@@ -312,21 +313,8 @@
 
         <div class="pg-composer-wrap">
             <div class="pg-timers" id="pg-timers" aria-label="Timers" hidden></div>
-            <div class="pg-proactive" id="pg-proactive" aria-label="Proactive suggestions">
-                <div class="pg-proactive-cards" aria-live="polite"></div>
-                <div class="pg-proactive-bar">
-                    <label class="pg-proactive-field" for="pg-proactive-level">Proactive
-                        <select id="pg-proactive-level" class="pg-proactive-select">
-                            <option value="off">Off</option>
-                            <option value="low">Low</option>
-                            <option value="medium">Medium</option>
-                            <option value="high">High</option>
-                        </select>
-                    </label>
-                    <label class="pg-proactive-check" title="Let the agent look at its connected read-only tools for something to act on"><input type="checkbox" id="pg-proactive-scan" disabled> Scan sources</label>
-                    <label class="pg-proactive-check" title="Experimental: suggest from your habits as well as what is in front of it"><input type="checkbox" id="pg-proactive-predict" disabled> Predict <span class="pg-proactive-tag">experimental</span></label>
-                    <span class="pg-proactive-note"></span>
-                </div>
+            <div class="pg-prospection" id="pg-prospection" aria-label="Prospection suggestion" hidden>
+                <div class="pg-prospection-cards" aria-live="polite"></div>
             </div>
             <div class="pg-call-panel" id="pg-call-panel" role="status" aria-live="polite" hidden>
                 <div class="pg-call-head">
@@ -354,6 +342,13 @@
                         <span class="pg-meter-ring" aria-hidden="true"></span>
                         <span id="pg-composer-meter-label">{{ token_stats.percentage_used|default(0) if token_stats else 0 }}% context</span>
                     </button>
+                    <span class="pg-prosp-anchor" id="pg-prosp-anchor">
+                        <div class="pg-prosp-tooltip" id="pg-composer-prosp-tip" role="region" aria-label="Prospection suggestions preview" hidden></div>
+                        <button type="button" class="pg-meter pg-prosp-pill{% if pro.enabled %} is-on{% endif %}" id="pg-composer-prosp" aria-expanded="false" aria-controls="pg-composer-prosp-tip">
+                            <span class="pg-prosp-dot" id="pg-composer-prosp-dot" aria-hidden="true"></span>
+                            <span id="pg-composer-prosp-label">{% if pro.enabled %}{{ pro.label }}{% else %}Prospection off{% endif %}</span>
+                        </button>
+                    </span>
                     <span class="pg-meter pg-meter--cache" id="pg-composer-cache" hidden></span>
                     {% if harness_delegates %}<button type="button" class="pg-meter pg-hx-chip" id="pg-hx-chip" onclick="openInspectorTab('overview'); document.getElementById('pg-hx')?.scrollIntoView({block: 'nearest'})" title="What this agent's harness delegates may use · change it in the inspector">Delegates · fresh folder · no web</button>{% endif %}
                     {% if not ui_read_only %}
@@ -387,6 +382,8 @@
             <button type="button" role="tab" id="pg-tab-overview" data-tab="overview" aria-controls="pg-panel-overview" aria-selected="true">Overview</button>
             <button type="button" role="tab" id="pg-tab-context" data-tab="context" aria-controls="pg-panel-context" aria-selected="false" tabindex="-1">Context</button>
             <button type="button" role="tab" id="pg-tab-memory" data-tab="memory" aria-controls="pg-panel-memory" aria-selected="false" tabindex="-1">Memory</button>
+            <button type="button" role="tab" id="pg-tab-traces" data-tab="traces" aria-controls="pg-panel-traces" aria-selected="false" tabindex="-1">Traces</button>
+            <button type="button" role="tab" id="pg-tab-prospection" data-tab="prospection" aria-controls="pg-panel-prospection" aria-selected="false" tabindex="-1">Prospection</button>
             <button type="button" role="tab" id="pg-tab-settings" data-tab="settings" aria-controls="pg-panel-settings" aria-selected="false" tabindex="-1">Settings</button>
         </div>
         <div class="pg-tab-panel" role="tabpanel" id="pg-panel-overview" aria-labelledby="pg-tab-overview">
@@ -465,7 +462,7 @@
                     <div><dt>Web search</dt><dd><button type="button" class="pg-fact-link" onclick="pgOpenSettingsGroup('web', 'cfg-internet-provider')">{{ internet_titles.get(internet_provider, internet_provider) if internet_provider else 'Off' }}</button></dd></div>
                     <div><dt>Code sandbox</dt><dd><button type="button" class="pg-fact-link" onclick="pgOpenSettingsGroup('web', 'cfg-sandbox-provider')">{{ {'e2b': 'E2B', 'daytona': 'Daytona', 'graalpy': 'GraalPy'}.get(sandbox_effective, sandbox_effective) if sandbox_effective else 'Off' }}{% if sandbox_effective and not sandbox_provider %} (default){% endif %}</button></dd></div>
                     <div class="pg-facts-wide"><dt>Self-aware</dt><dd>{% if self_aware %}<a href="/agents/{{ agent.agent_id }}/source">{{ self_aware_label|replace('Self-aware · ', 'Yes · ')|replace('Self-aware', 'Yes') }}</a>{% else %}No · <a href="/agents/{{ agent.agent_id }}/source">give it its own source</a>{% endif %}</dd></div>
-                    <div class="pg-facts-wide"><dt>Proactive</dt><dd><button type="button" class="pg-fact-link" id="pg-proactive-fact" title="Change the level below the conversation">{{ pro.label|replace('Proactive · ', '') if pro.enabled else 'Off' }}</button></dd></div>
+                    <div class="pg-facts-wide"><dt>Prospection</dt><dd><button type="button" class="pg-fact-link" id="pg-prospection-fact" title="Open Prospection inspector">{{ (pro.label|replace('Prospection · ', '') ~ ' (' ~ pro.tick_mode ~ ')') if pro.enabled else 'Off' }}</button> · <a href="/agents/{{ agent.agent_id }}/prospection">full page ↗</a></dd></div>
                     <div class="pg-facts-wide"><dt>Agent ID</dt><dd>{{ id_chip(agent.agent_id|string, 36) }}</dd></div>
                 </dl>
             </section>
@@ -945,6 +942,185 @@
                         {% endif %}
                         </div>
                     </details>
+
+                    <details class="context-block context-block-collapsible">
+                        <summary class="context-block-title">Prospects <span class="context-block-hint">MemoryType.PROSPECTS</span></summary>
+                        <div id="context-prospects-container">
+                        {% if prospects_memory %}
+                        <div class="context-toolbox-list">
+                            {% for item in prospects_memory %}
+                            <div class="context-toolbox-item">
+                                <div class="context-toolbox-header">
+                                    <span class="context-toolbox-name">{{ item.title }}</span>
+                                    <span class="context-toolbox-type">{{ item.status }} · T{{ item.risk_tier }} · {{ "%.2f"|format(item.score|float) }}</span>
+                                </div>
+                                {% if item.predicted_situation %}
+                                <div class="context-toolbox-description">{{ item.predicted_situation }}</div>
+                                {% endif %}
+                                {% if item.tool_or_workflow %}
+                                <div class="context-toolbox-time">Action: <code>{{ item.tool_or_workflow }}</code>{% if item.outcome %} · Outcome: {{ item.outcome }}{% endif %}</div>
+                                {% endif %}
+                            </div>
+                            {% endfor %}
+                        </div>
+                        {% else %}
+                        <div class="context-log-empty">No stored prospects for this thread. <a href="/agents/{{ agent.agent_id }}/prospection">Open Prospection ↗</a></div>
+                        {% endif %}
+                        </div>
+                    </details>
+        </div>
+        <div class="pg-tab-panel" role="tabpanel" id="pg-panel-traces" aria-labelledby="pg-tab-traces" hidden>
+            <div class="pg-tr-head">
+                <div>
+                    <h3 class="pg-section-title">Execution traces</h3>
+                    <p class="pg-panel-intro pg-tr-sub" id="pg-tr-sub">Key turn metrics and span timeline.</p>
+                </div>
+                <a class="btn btn-sm" id="pg-tr-full" href="/traces?agent_id={{ agent.agent_id|urlencode }}">Full ↗</a>
+            </div>
+            <div class="pg-tr-toolbar">
+                <div class="pg-tr-scope" id="pg-tr-scope" role="group" aria-label="Trace scope">
+                    <button type="button" class="pg-tr-scope-btn is-active" data-scope="thread">This thread</button>
+                    <button type="button" class="pg-tr-scope-btn" data-scope="agent">All runs</button>
+                </div>
+                <button type="button" class="btn btn-sm" id="pg-tr-refresh">Refresh</button>
+            </div>
+            <div class="pg-tr-note" id="pg-tr-note" hidden></div>
+            <div class="pg-tr-kpis" id="pg-tr-kpis"></div>
+            <div class="pg-tr-turns-wrap">
+                <div class="pg-tr-section-label">Recent turns <span id="pg-tr-turns-count"></span></div>
+                <div class="pg-tr-turns" id="pg-tr-turns">
+                    <div class="context-log-empty">Loading traces…</div>
+                </div>
+            </div>
+            <div class="pg-tr-detail" id="pg-tr-detail" hidden>
+                <div class="pg-tr-detail-head">
+                    <strong id="pg-tr-detail-title">Turn details</strong>
+                    <a class="pg-tr-open-link" id="pg-tr-detail-link" href="/traces?agent_id={{ agent.agent_id|urlencode }}">Open in Traces ↗</a>
+                </div>
+                <div class="pg-tr-meta" id="pg-tr-meta"></div>
+                <div class="pg-tr-breakdown" id="pg-tr-breakdown" hidden></div>
+                <div class="pg-tr-lanes" id="pg-tr-lanes" role="group" aria-label="Filter timeline lanes"></div>
+                <div class="pg-tr-timeline-wrap">
+                    <div class="pg-tr-ruler" id="pg-tr-ruler"></div>
+                    <div class="pg-tr-timeline" id="pg-tr-timeline"></div>
+                </div>
+            </div>
+        </div>
+        <div class="pg-tab-panel" role="tabpanel" id="pg-panel-prospection" aria-labelledby="pg-tab-prospection" hidden>
+            <div class="pg-pi-head">
+                <div>
+                    <h3 class="pg-section-title">Prospection</h3>
+                    <p class="pg-panel-intro pg-pi-sub">Anticipates next steps from memory &amp; tools.</p>
+                </div>
+                <a class="pg-pi-link" href="/agents/{{ agent.agent_id }}/prospection">Full page ↗</a>
+            </div>
+            <div class="pg-pi-controls">
+                <div class="pg-pi-control-row">
+                    <div class="pg-pi-select-field">
+                        <div class="pg-pi-label-row">
+                            <label for="pg-prospection-level">Autonomy</label>
+                            <span class="pg-info-wrap pg-info-wrap--left">
+                                <button type="button" class="pg-info-btn" aria-label="About Autonomy">i</button>
+                                <span class="pg-info-pop" role="tooltip">
+                                    <strong>Autonomy</strong>
+                                    <span class="pg-info-lead">Controls how much freedom prospection has to act on suggestions.</span>
+                                    <span class="pg-info-list">
+                                        <span><b>Off</b> — Disabled; no background passes run.</span>
+                                        <span><b>Low</b> — Proposes actions only; nothing runs without you.</span>
+                                        <span><b>Medium</b> — Auto-runs read-only prep; reversible &amp; outbound actions wait for you.</span>
+                                        <span><b>High</b> — Auto-runs read-only &amp; reversible actions; outbound/destructive actions always ask first.</span>
+                                    </span>
+                                </span>
+                            </span>
+                        </div>
+                        <select id="pg-prospection-level" class="pg-prospection-select">
+                            <option value="off">Off</option>
+                            <option value="low">Low</option>
+                            <option value="medium">Medium</option>
+                            <option value="high">High</option>
+                        </select>
+                    </div>
+                    <div class="pg-pi-select-field">
+                        <div class="pg-pi-label-row">
+                            <label for="pg-prospection-tick">Trigger</label>
+                            <span class="pg-info-wrap pg-info-wrap--right">
+                                <button type="button" class="pg-info-btn" aria-label="About Trigger">i</button>
+                                <span class="pg-info-pop" role="tooltip">
+                                    <strong>Trigger</strong>
+                                    <span class="pg-info-lead">Controls when prospection passes fire (always capped by your daily token budget).</span>
+                                    <span class="pg-info-list">
+                                        <span><b>On change</b> — Fires after turns, important memory writes, compaction, or session end. Best default.</span>
+                                        <span><b>Clock</b> — Runs on a fixed schedule (e.g. every 30 min) for time-bound tasks.</span>
+                                        <span><b>Continuous</b> — Background worker that re-evaluates only when memory inputs change, sleeping when idle.</span>
+                                    </span>
+                                </span>
+                            </span>
+                        </div>
+                        <select id="pg-prospection-tick" class="pg-prospection-select" disabled>
+                            <option value="event">On change</option>
+                            <option value="clock">Clock</option>
+                            <option value="async">Continuous</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="pg-pi-toggles">
+                    <label class="pg-prospection-check" title="Simulate and log prospects without surfacing or executing"><input type="checkbox" id="pg-prospection-shadow" disabled> Shadow</label>
+                    <label class="pg-prospection-check" title="Allow the prospection loop to query declared read-only external tools"><input type="checkbox" id="pg-prospection-scan" disabled> Scan sources</label>
+                    <label class="pg-prospection-check" title="Experimental: anticipate recurring habits from history"><input type="checkbox" id="pg-prospection-predict" disabled> Predict</label>
+                </div>
+                <p class="pg-prospection-note"></p>
+            </div>
+            <div class="pg-pi-actions">
+                <button type="button" class="btn btn-sm btn-primary" id="pg-pi-run" {% if ui_read_only %}disabled{% endif %}>Run pass</button>
+                <button type="button" class="btn btn-sm" id="pg-pi-snooze" {% if ui_read_only %}disabled{% endif %}>Snooze 1h</button>
+                <button type="button" class="btn btn-sm" id="pg-pi-refresh">Refresh</button>
+            </div>
+            <div class="pg-pi-status" id="pg-pi-status"></div>
+            <div class="pg-pi-kpis" id="pg-pi-kpis"></div>
+            <div class="pg-pi-filters" id="pg-pi-filters" role="group" aria-label="Filter prospects">
+                <button type="button" class="pg-pi-filter is-active" data-status="">All</button>
+                <button type="button" class="pg-pi-filter" data-status="proposed">Ready</button>
+                <button type="button" class="pg-pi-filter" data-status="awaiting_approval">Approval</button>
+                <button type="button" class="pg-pi-filter" data-status="executed">Done</button>
+                <button type="button" class="pg-pi-filter" data-status="deferred">Snoozed</button>
+                <button type="button" class="pg-pi-filter" data-status="rejected">Dismissed</button>
+                <button type="button" class="pg-pi-filter" data-status="expired_or_stale">Expired</button>
+                <button type="button" class="pg-pi-filter" data-status="shadow">Shadow</button>
+            </div>
+            <div class="pg-pi-list" id="pg-pi-list">
+                <div class="context-log-empty">Loading prospects…</div>
+            </div>
+            <details class="context-block context-block-collapsible" id="pg-pi-metrics-block">
+                <summary class="context-block-title">Metrics &amp; adapted seed weights</summary>
+                <div class="context-block-body" id="pg-pi-metrics-body">
+                    <div class="context-log-empty">Loading metrics…</div>
+                </div>
+            </details>
+            <details class="context-block context-block-collapsible" id="pg-pi-caps-block">
+                <summary class="context-block-title">Factored tools &amp; workflows</summary>
+                <div class="context-block-body" id="pg-pi-caps-body">
+                    <div class="context-log-empty">Loading capabilities…</div>
+                </div>
+            </details>
+            <details class="context-block context-block-collapsible" id="pg-pi-policy-block">
+                <summary class="context-block-title">Policy tuning</summary>
+                <div class="context-block-body">
+                    <form id="pg-pi-policy-form" class="pg-pi-policy-form">
+                        <label class="pg-pi-field"><span>Daily token budget</span><input type="number" id="pg-pi-budget" min="0" step="1000" {% if ui_read_only %}disabled{% endif %}></label>
+                        <label class="pg-pi-field"><span>Min score (0–1)</span><input type="number" id="pg-pi-min-score" min="0" max="1" step="0.05" {% if ui_read_only %}disabled{% endif %}></label>
+                        <label class="pg-pi-field"><span>Top-k to main thread</span><input type="number" id="pg-pi-top-k" min="0" max="10" step="1" {% if ui_read_only %}disabled{% endif %}></label>
+                        <label class="pg-pi-field"><span>Clock interval (min)</span><input type="number" id="pg-pi-clock" min="1" step="1" {% if ui_read_only %}disabled{% endif %}></label>
+                        <label class="pg-pi-field"><span>Default expiry (hours)</span><input type="number" id="pg-pi-expiry" min="1" step="1" {% if ui_read_only %}disabled{% endif %}></label>
+                        <label class="pg-pi-check"><input type="checkbox" id="pg-pi-surface" {% if ui_read_only %}disabled{% endif %}> Surface at turn boundaries</label>
+                        <label class="pg-pi-check"><input type="checkbox" id="pg-pi-adaptive" {% if ui_read_only %}disabled{% endif %}> Adaptive token budget</label>
+                        <label class="pg-pi-check"><input type="checkbox" id="pg-pi-ext-actions" {% if ui_read_only %}disabled{% endif %}> Allow external-source actions</label>
+                        <div class="pg-pi-policy-foot">
+                            <button type="submit" class="btn btn-sm btn-primary" {% if ui_read_only %}disabled{% endif %}>Save policy</button>
+                            <span class="pg-pi-save-note" id="pg-pi-save-note"></span>
+                        </div>
+                    </form>
+                </div>
+            </details>
         </div>
         <div class="pg-tab-panel" role="tabpanel" id="pg-panel-settings" aria-labelledby="pg-tab-settings" hidden>
             <p class="pg-panel-intro">Each group shows what is set now. Open one to change it, then save.</p>
@@ -1090,7 +1266,7 @@
                     <ul class="catalog-results" data-catalog-results></ul>
                     <button class="btn btn-sm" type="button" data-catalog-more hidden>More results</button>
                 </div>
-                <p class="form-hint">Attached servers are saved immediately. Test them, sign in again or change tool permissions on <a href="/mcp?agent_id={{ active_agent_id }}">MCP connections</a>.</p>
+                <p class="form-hint">Attached servers are saved immediately. They are connectors: signed in once and shared by every agent you switch them on for. Test them or sign in again on <a href="/connectors?agent_id={{ active_agent_id }}">Connectors</a>.</p>
             </div>
             {% if agent_tools %}
             <div class="config-field config-field--wide tools-list" id="cfg-tools">
@@ -2656,6 +2832,38 @@ function renderContextToolLogs(entries) {
     container.innerHTML = `<div class="context-toolbox-list">${rows}</div>`;
 }
 
+function renderContextProspects(entries) {
+    const container = document.getElementById('context-prospects-container');
+    if (!container) return;
+
+    if (!Array.isArray(entries) || entries.length === 0) {
+        container.innerHTML = `<div class="context-log-empty">No stored prospects for this thread. <a href="/agents/${encodeURIComponent(AGENT_ID)}/prospection">Open Prospection ↗</a></div>`;
+        return;
+    }
+
+    const rows = entries.map(function(entry) {
+        const title = entry && entry.title ? String(entry.title) : 'Prospect';
+        const status = entry && entry.status ? String(entry.status) : 'proposed';
+        const tier = entry && entry.risk_tier != null ? Number(entry.risk_tier) : 1;
+        const score = entry && typeof entry.score === 'number' ? entry.score.toFixed(2) : '0.00';
+        const situation = entry && entry.predicted_situation ? String(entry.predicted_situation) : '';
+        const ref = entry && entry.tool_or_workflow ? String(entry.tool_or_workflow) : '';
+        const outcome = entry && entry.outcome ? String(entry.outcome) : '';
+        return `
+            <div class="context-toolbox-item">
+                <div class="context-toolbox-header">
+                    <span class="context-toolbox-name">${escapeHtml(title)}</span>
+                    <span class="context-toolbox-type">${escapeHtml(status)} · T${tier} · ${score}</span>
+                </div>
+                ${situation ? `<div class="context-toolbox-description">${escapeHtml(situation)}</div>` : ''}
+                ${ref || outcome ? `<div class="context-toolbox-time">${ref ? `Action: <code>${escapeHtml(ref)}</code>` : ''}${ref && outcome ? ' · ' : ''}${outcome ? `Outcome: ${escapeHtml(outcome)}` : ''}</div>` : ''}
+            </div>
+        `;
+    }).join('');
+
+    container.innerHTML = `<div class="context-toolbox-list">${rows}</div>`;
+}
+
 function formatCacheCount(value) {
     return Number(value || 0).toLocaleString();
 }
@@ -3308,6 +3516,7 @@ async function loadThreadMessages(memoryId, options = {}) {
         renderContextEntities(Array.isArray(payload.entity_memory) ? payload.entity_memory : []);
         renderContextSummaries(Array.isArray(payload.summary_memory) ? payload.summary_memory : []);
         renderContextToolLogs(Array.isArray(payload.tool_log_memory) ? payload.tool_log_memory : []);
+        renderContextProspects(Array.isArray(payload.prospects_memory) ? payload.prospects_memory : []);
         updateContextWindowCount(payload.token_stats?.message_count || 0);
         if (window.MemorizzContextHistory) void window.MemorizzContextHistory.refresh(normalized);
         const evolutionRoot = document.querySelector('#pg-memory-evolution [data-memory-evolution]');
@@ -3353,9 +3562,12 @@ function useThreadMemoryId(memoryId, createIfMissing = false) {
     setActiveThreadTab(normalized);
     renderThreadEmptyState(normalized);
     if (window.pgHarnessAccess) window.pgHarnessAccess.render();
-    if (window.pgProactive) {
-        window.pgProactive.clear();
-        window.pgProactive.refresh();
+    if (window.pgProspection) {
+        window.pgProspection.clear();
+        window.pgProspection.refresh();
+    }
+    if (window.pgTraces) {
+        window.pgTraces.onThreadChange(normalized);
     }
     void loadThreadMessages(normalized);
     const queryEl = document.getElementById('pg-query');
@@ -3732,13 +3944,13 @@ function pgCapabilityOffer(row, offer, status, rerender) {
     if (offer.kind === 'mcp_preset') {
         const button = pgEl('button', 'btn btn-primary btn-sm', offer.title);
         button.type = 'button';
-        button.title = offer.needs_client ? 'Needs a Google OAuth client, added on MCP connections before sign-in' : '';
+        button.title = offer.needs_client ? 'Needs your own OAuth client, added on Connectors before sign-in' : '';
         button.addEventListener('click', function() { enable({kind: offer.kind}, button); });
         return button;
     }
     if (offer.kind === 'mcp_sign_in') {
         if (offer.needs_client) {
-            return link('Add OAuth client', `/mcp?agent_id=${agent}`);
+            return link('Add OAuth client', `/connectors?agent_id=${agent}&connector=${encodeURIComponent(offer.connector || offer.server || '')}`);
         }
         const button = pgEl('button', 'btn btn-primary btn-sm', offer.title);
         button.type = 'button';
@@ -3746,7 +3958,7 @@ function pgCapabilityOffer(row, offer, status, rerender) {
         return button;
     }
     if (offer.kind === 'mcp_search') {
-        return link(offer.title, `/mcp?agent_id=${agent}&q=${encodeURIComponent(offer.query || '')}`);
+        return link(offer.title, `/connectors?agent_id=${agent}&q=${encodeURIComponent(offer.query || '')}`);
     }
     if (offer.kind === 'setting') {
         return link(offer.title, `/agents/${agent}/edit`);
@@ -3812,7 +4024,7 @@ async function pgSignIn(server, status, button, after) {
             pgSignIns.delete(server);
             if (!popup.closed) popup.close();
             if (outcome === 'success') say(`Signed in to ${server}.`);
-            else say(outcome === 'pending' ? `Sign-in to ${server} is still finishing. Try again in a moment.` : `Sign-in to ${server} failed. Check its connection on MCP connections.`);
+            else say(outcome === 'pending' ? `Sign-in to ${server} is still finishing. Try again in a moment.` : `Sign-in to ${server} failed. Check it on Connectors.`);
             if (button) button.disabled = outcome === 'success';
             // Signed in: redraw (the card says it is on and offers to ask
             // again). Otherwise the message above stays where it is.
@@ -3888,7 +4100,7 @@ document.addEventListener('DOMContentLoaded', function() {
         ? `Signed in to ${server}. Ask your question again.`
         : outcome === 'pending'
             ? `Sign-in to ${server} is still finishing. Try your question in a moment.`
-            : `Sign-in to ${server} failed. Check its OAuth client on MCP connections.`);
+            : `Sign-in to ${server} failed. Check its OAuth client on Connectors.`);
     notice.setAttribute('role', 'status');
     container.appendChild(notice);
     params.delete('oauth'); params.delete('server');
@@ -4930,6 +5142,7 @@ async function sendMessage() {
             await loadThreadMessages(activeMemoryId, { renderChat: false });
         }
         loadAgentPromptCache();
+        if (window.pgTraces) window.pgTraces.onTurnComplete();
     }
 }
 

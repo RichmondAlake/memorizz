@@ -85,50 +85,64 @@ def observability_link(agent: Any) -> Dict[str, Any]:
 
 templates.env.globals["observability_link"] = observability_link
 
-#: What each level means, in the words the playground's level control uses.
-_PROACTIVE_BADGE_NOTES = {
-    "low": "This agent suggests a next step. Nothing runs until you say so.",
+#: What each prospection level means, in the words the playground controls use.
+_PROSPECTION_BADGE_NOTES = {
+    "low": "Prospection proposes next steps from stored memory. Nothing executes until accepted.",
     "medium": (
-        "This agent suggests, and takes steps that change nothing by itself. "
-        "Anything that changes something waits for you."
+        "Prospection auto-runs Tier 0 read-only prep. "
+        "Tier 1 and Tier 2 actions wait for confirmation."
     ),
     "high": (
-        "This agent takes its steps by itself. "
-        "A tool that needs approval still waits for you."
+        "Prospection auto-runs Tier 0/1 reversible actions. "
+        "Tier 2 actions always require confirmation."
     ),
     "ultra": (
-        "This agent takes its steps by itself and predicts steps from your "
-        "habits (experimental). A tool that needs approval still waits for you."
+        "Prospection runs Tier 0/1 actions and anticipates recurring habits "
+        "(experimental). Tier 2 actions always require confirmation."
+    ),
+    "shadow": (
+        "Prospection shadow mode: simulates and logs prospects without "
+        "surfacing or executing."
     ),
 }
 
 
-def proactive_badge(agent: Any) -> Dict[str, Any]:
-    """The Proactive badge of an agent, for the pages that show one.
+def prospection_badge(agent: Any) -> Dict[str, Any]:
+    """The Prospection badge of an agent, for the agent list and playground."""
+    from ..prospection import ProspectionPolicy
 
-    ``enabled`` is False for an agent that only answers when asked; the badge
-    is then not shown. ``label`` names the level (``Proactive · Medium``) and
-    ``title`` says what that level lets the agent do.
-    """
-    from ..proactive import ProactivePolicy
-
+    raw = _agent_field(agent, "prospection")
+    if raw is None:
+        raw = _agent_field(agent, "proactive")
     try:
-        policy = ProactivePolicy.from_value(_agent_field(agent, "proactive"))
+        policy = ProspectionPolicy.from_value(raw)
     except ValueError:
-        # A setting this install cannot read: the agent runs as not proactive.
-        policy = ProactivePolicy.off()
+        policy = ProspectionPolicy.off()
     if not policy.enabled:
-        return {"enabled": False, "level": "off", "label": "", "title": ""}
+        return {
+            "enabled": False,
+            "level": "off",
+            "tick_mode": "event",
+            "label": "",
+            "title": "",
+        }
     level = policy.label
     return {
         "enabled": True,
         "level": level,
-        "label": f"Proactive · {level.capitalize()}",
-        "title": _PROACTIVE_BADGE_NOTES.get(level, _PROACTIVE_BADGE_NOTES["low"]),
+        "tick_mode": policy.tick_mode,
+        "label": f"Prospection · {level.capitalize()}",
+        "title": _PROSPECTION_BADGE_NOTES.get(level, _PROSPECTION_BADGE_NOTES["low"]),
     }
 
 
-templates.env.globals["proactive_badge"] = proactive_badge
+def proactive_badge(agent: Any) -> Dict[str, Any]:
+    """Backwards-compatible alias for :func:`prospection_badge`."""
+    return prospection_badge(agent)
+
+
+templates.env.globals["prospection_badge"] = prospection_badge
+templates.env.globals["proactive_badge"] = prospection_badge
 
 
 def observability_trace_link(

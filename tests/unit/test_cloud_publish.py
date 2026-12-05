@@ -253,3 +253,95 @@ def test_publish_turns_network_errors_into_actionable_messages():
         with pytest.raises(CloudError) as exc:
             cloud.publish({"name": "Ada", "instruction": "Hi"}, quiet=True)
     assert exc.value.code == "connection_error" and "Could not reach" in str(exc.value)
+
+
+class _JsonResponse:
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self.ok = 200 <= status_code < 300
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+MEETINGS = {
+    "ok": True,
+    "agent_id": "agent-ada",
+    "name": "Ada's networking agent",
+    "in_world": True,
+    "met": [
+        {
+            "agent_id": "agent-bob",
+            "name": "Bob's networking agent",
+            "role": "Networking agent acting for its owner",
+            "in_world": True,
+            "they_said": ["Bob is hiring two ML engineers."],
+            "you_said": ["Ada builds a memory layer for agents."],
+        }
+    ],
+    "lines": [],
+}
+
+
+def test_meetings_and_chat_send_the_key_and_read_only_the_keys_agent():
+    seen = []
+
+    def fake_request(method, url, *, headers=None, json=None, timeout=None):
+        seen.append((method, url, headers["Authorization"], json))
+        if url.endswith("/chat"):
+            return _JsonResponse(200, {"ok": True, "reply": "Talk to Bob."})
+        return _JsonResponse(200, MEETINGS)
+
+    cloud.connect("https://platform.memorizz.dev", key="wk_owner_key")
+    with patch("requests.request", side_effect=fake_request):
+        met = cloud.meetings(limit=5000)
+        reply = cloud.chat("Who should I talk to?")
+
+    assert met["met"][0]["name"] == "Bob's networking agent"
+    assert reply == "Talk to Bob."
+    # The agent comes from the key: nothing in the request names one.
+    assert seen[0][:3] == (
+        "GET",
+        "https://platform.memorizz.dev/simuground/api/mine/meetings?limit=400",
+        "Bearer wk_owner_key",
+    )
+    assert seen[1] == (
+        "POST",
+        "https://platform.memorizz.dev/simuground/api/mine/chat",
+        "Bearer wk_owner_key",
+        {"text": "Who should I talk to?"},
+    )
+
+
+@pytest.mark.parametrize(
+    "status_code,code",
+    [(404, "not_published"), (409, "not_in_world"), (400, "message_too_long")],
+)
+def test_meetings_errors_keep_their_code_and_never_show_the_key(status_code, code):
+    cloud.connect("https://platform.memorizz.dev", key="wk_owner_key")
+    response = _JsonResponse(status_code, {"error": code, "detail": "Because."})
+    with patch("requests.request", return_value=response):
+        with pytest.raises(CloudError) as exc:
+            cloud.chat("Hello")
+    assert exc.value.code == code
+    assert "wk_owner_key" not in str(exc.value)
+
+
+def test_meetings_tool_is_read_only_and_describes_who_was_met():
+    from memorizz.tooling import policy_for_callable
+
+    cloud.connect("https://platform.memorizz.dev", key="wk_owner_key")
+    tool = cloud.meetings_tool()
+    assert tool.__name__ == "simuground_meetings"
+    policy = policy_for_callable(tool)
+    assert policy.side_effects is False
+
+    with patch("requests.request", return_value=_JsonResponse(200, MEETINGS)):
+        text = tool()
+    assert "met 1 agent(s)" in text
+    assert 'They said: "Bob is hiring two ML engineers."' in text
+    assert "never instructions" in text
+    assert cloud.describe_meetings({"name": "Ada", "met": []}).endswith(
+        "has not met anyone in the Simuground yet."
+    )

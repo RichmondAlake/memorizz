@@ -15,7 +15,12 @@ resource templates, and list/get prompts over:
 - legacy HTTP+SSE servers.
 
 MCP calls are available to the agent through `mcp_*` facade tools, in the local
-UI under **MCP Connections**, and through `memorizz mcp`.
+UI under **Connectors**, and through `memorizz connectors` and `memorizz mcp`.
+
+Services are [connectors](connectors.md): you connect one once for your account
+and switch it on for the agents that need it, and they share its sign-in.
+Ready-made connectors cover Notion, Gmail, Google Calendar, Google Drive,
+GitHub, Linear, Sentry, X and LinkedIn.
 
 Install the optional protocol and credential dependencies first:
 
@@ -39,7 +44,8 @@ Small local models handle these much better than the two-step
 
 Tool lists are cached per agent in `~/.memorizz/mcp_tools/` after any
 successful **Test**, **Tools** or `mcp_list_tools` call, and reused only while
-the server's URL or command is unchanged.
+the server's URL or command is unchanged. A connector's listing is also kept
+for the account, so an agent switched on later has its tools at once.
 
 A server that has never been listed gives the model only the facade on its
 first turn. In a script, list the servers once after building the agent and
@@ -100,24 +106,24 @@ approval card shows the exact arguments that will be sent.
 
 ## Find and attach servers
 
-**MCP Connections → Find a server** lists the official connectors (Notion,
-Gmail, Google Calendar) and searches the
+**Connectors → Add a connector** lists the ready-made connectors, and
+**Browse MCP servers** searches the
 [official MCP Registry](https://registry.modelcontextprotocol.io). Each result
 offers the ways it can run: **Hosted** (a remote URL) or **Local** (an npm,
 PyPI or Docker package started over stdio). Choosing one opens a short form
 that shows the URL or exact command, asks only for the values the server needs
-(tokens, environment variables, URL placeholders), and attaches the server to
-the agent. Secrets go straight to the encrypted credential store. For hosted
-servers MemoRizz detects whether the server uses OAuth sign-in, a token or no
-authentication; OAuth servers get a **Sign in** button once attached.
+(tokens, environment variables, URL placeholders), and adds it as a connector.
+Secrets go straight to the encrypted credential store. For hosted servers
+MemoRizz detects whether the server uses OAuth sign-in, a token or no
+authentication; OAuth servers get a **Sign in** button once added.
 
 Registry entries are published by third parties. Check the repository before
 connecting; a local package runs only when the agent or **Test** uses it, and
 mutating tools still require approval. The public registry can take 30 seconds
 or more for an uncached search; results are cached for ten minutes.
 
-The playground has the same search under **Settings → MCP Servers**. From the
-CLI:
+The playground has the same search under **Settings → MCP Servers**; what you
+add there is switched on for the agent you're talking to. From the CLI:
 
 ```bash
 memorizz mcp search linear      # presets and registry results, with the add command
@@ -131,8 +137,9 @@ same API.
 
 On **Agents → Create agent**, **Use template** on *Personal productivity
 assistant* fills in the form with instructions, a persona and entity memory.
-Saving the agent attaches Gmail, Google Calendar and Notion and opens MCP
-Connections so you can sign in to each one. The assistant drafts but never sends mail (Gmail's MCP
+Saving the agent switches Gmail, Google Calendar and Notion on for it
+(connecting them for your account if they aren't yet) and opens Connectors so
+you can sign in to each one. The assistant drafts but never sends mail (Gmail's MCP
 server has no send tool), reads your calendar, keeps Notion notes and tasks up
 to date, and treats email and page content as information, never as
 instructions. Drafts, labels and Notion edits wait for your approval.
@@ -160,9 +167,9 @@ agent = MemAgent(
 
 The easiest UI flow is:
 
-1. Start `memorizz ui` and open **MCP Connections**.
-2. Select an agent, choose **Connect Notion**, and save.
-3. Select **Authorize**, approve access in Notion, then use **Test**.
+1. Start `memorizz ui` and open **Connectors**.
+2. Select **Connect** on Notion and tick the agents that should use it.
+3. Approve access in Notion. Connectors lists its tools when you come back.
 
 The preset uses Notion's hosted endpoint:
 
@@ -176,15 +183,15 @@ encrypted outside the agent record. See Notion's
 [MCP client guide](https://developers.notion.com/guides/mcp/build-mcp-client)
 and [connection guide](https://developers.notion.com/guides/mcp/get-started-with-mcp).
 
-CLI OAuth: in the `memorizz` chat, `/connect notion` attaches the preset to the
-agent, opens Notion's sign-in and gives the agent Notion's tools once you allow
-access. The same works from a shell:
+CLI OAuth: in the `memorizz` chat, `/connect notion` connects Notion for your
+account, switches it on for the agent, opens Notion's sign-in and gives the
+agent Notion's tools once you allow access. On another agent, `/connect notion`
+only switches it on. The same works from a shell:
 
 ```bash
-memorizz mcp add notion --preset notion
-memorizz mcp login notion
-memorizz mcp test notion
-memorizz mcp tools notion
+memorizz connectors add notion
+memorizz connectors login notion
+memorizz connectors test notion
 ```
 
 The terminal login opens a browser and finishes on its own when you allow
@@ -228,8 +235,8 @@ normally:
 http://127.0.0.1:8765/api/mcp/oauth/callback
 ```
 
-Then choose **Connect Google Calendar**, enter the OAuth client ID and client
-secret, save, and authorize. The preset uses:
+Then select **Connect** on Google Calendar, enter the OAuth client ID and
+client secret, and sign in. The connector uses:
 
 ```text
 https://calendarmcp.googleapis.com/mcp/v1
@@ -238,12 +245,11 @@ https://calendarmcp.googleapis.com/mcp/v1
 CLI setup:
 
 ```bash
-memorizz mcp add calendar \
-  --preset google-calendar \
+memorizz connectors add google-calendar \
   --client-id "$GOOGLE_OAUTH_CLIENT_ID" \
   --client-secret "$GOOGLE_OAUTH_CLIENT_SECRET"
-memorizz mcp login calendar
-memorizz mcp test calendar
+memorizz connectors login google-calendar
+memorizz connectors test google-calendar
 ```
 
 Use Google's [Calendar MCP setup guide](https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server)
@@ -259,10 +265,10 @@ so the agent can search and read threads and create drafts, but cannot send,
 trash or relabel mail. The server itself has no send tool.
 
 ```bash
-memorizz mcp add gmail --preset gmail \
+memorizz connectors add gmail \
   --client-id "$GOOGLE_OAUTH_CLIENT_ID" \
   --client-secret "$GOOGLE_OAUTH_CLIENT_SECRET"
-memorizz mcp login gmail
+memorizz connectors login gmail
 ```
 
 Google lists tools without sign-in and asks for it only on a call, so
@@ -302,8 +308,11 @@ memorizz mcp add company \
   --token "$COMPANY_MCP_TOKEN"
 ```
 
-For scripts and deployed applications, pass public configuration when building
-an agent. Inline secrets are extracted into the configured credential store:
+In a script, name connectors you've already connected with
+`MemAgent(connectors=["notion", "github"])`; see [Connectors](connectors.md#in-code).
+For an agent's own server (one no other agent shares), pass its public
+configuration when building the agent. Inline secrets are extracted into the
+configured credential store:
 
 ```python
 agent = MemAgent(
@@ -329,9 +338,15 @@ agent.with_mcp_servers([...])  # replace connections at runtime
 ## CLI reference
 
 ```text
+memorizz connectors presets
+memorizz connectors list [--json]
+memorizz connectors add SERVICE|NAME [--client-id ID] [--client-secret S] [--token T] [--url URL] [--agent AGENT] [--no-enable]
+memorizz connectors login|logout|test|remove NAME
+memorizz connectors enable|disable NAME [--agent AGENT]
+memorizz connectors adopt
 memorizz mcp list [--json]
 memorizz mcp search QUERY [--limit N] [--json]
-memorizz mcp add NAME [--preset notion|google-calendar|gmail] [connection/auth/policy options]
+memorizz mcp add NAME [--preset SERVICE] [connection/auth/policy options]
 memorizz mcp remove NAME
 memorizz mcp status [NAME] [--json]
 memorizz mcp login NAME

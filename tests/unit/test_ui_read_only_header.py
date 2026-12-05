@@ -29,7 +29,8 @@ PAGES = [
     "/traces/usage/rates",
     "/memory/conversations",
     "/harnesses",
-    "/mcp",
+    "/connectors",
+    "/connected-apps",
     "/evalground",
 ]
 STATIC = Path(connection.__file__).parent / "static"

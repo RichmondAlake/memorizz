@@ -76,8 +76,8 @@ def _approval_items(names: Dict[str, str]) -> List[Dict[str, Any]]:
                 "kind": "approval",
                 "title": f"{_plural(count, 'MCP tool call')} waiting for approval",
                 "detail": f"Asked for by {names[owner]}.",
-                "href": f"/mcp?agent_id={quote(owner)}",
-                "action": "Review on MCP connections",
+                "href": f"/agents/{quote(owner)}/playground",
+                "action": "Open the playground",
             }
         )
     for owner, count in tools.items():

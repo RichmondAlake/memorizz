@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% block title %}Connected apps - Memorizz{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/pages/mcp.css?v=6">
+<link rel="stylesheet" href="/static/css/pages/connected-apps.css?v=1">
+<script src="/static/js/connected-apps.js?v=3" defer></script>{% endblock %}
+
+{% block content %}
+{% from '_ui.html' import page_header %}
+<div class="apps-page">
+{% call page_header('Connected apps', 'Use this memory from Claude, ChatGPT, Grok and other MCP hosts. MemoRizz runs as an MCP server; each app you approve shows up here. To give your agents other services, use Connectors.', 'Integrations') %}
+    <a class="btn" href="/connectors">Connectors</a>
+{% endcall %}
+
+{% set apps_view = connected_apps %}
+{% include "_connected_apps.html" %}
+
+<section class="panel mcp-expose" aria-labelledby="mcp-server-title">
+    <div class="panel-header">
+        <div>
+            <h2 class="panel-title" id="mcp-server-title">Run MemoRizz as an MCP server yourself</h2>
+            <p class="panel-description">For a desktop MCP host on this computer, or your own deployment. Server credentials are process-level deployment secrets: set them in a terminal or your platform's secret manager. This browser never stores them.</p>
+        </div>
+    </div>
+    <div class="mcp-server-options">
+        <div class="mcp-server-option">
+            <h3>Local MCP host</h3>
+            <p class="mcp-meta">Add this server definition to Claude Desktop, Codex or another MCP host.</p>
+            <pre id="mcp-local-server-config" class="mcp-server-code">{
+  "mcpServers": {
+    "memorizz": {
+      "command": "memorizz",
+      "args": ["mcp", "serve"]
+    }
+  }
+}</pre>
+            <div class="mcp-actions">
+                <button class="btn btn-sm" type="button" data-copy-target="mcp-local-server-config">Copy config</button>
+            </div>
+        </div>
+        <div class="mcp-server-option">
+            <h3>Authenticated remote server</h3>
+            <p class="mcp-meta">Remote mode is read-only by default. Use a long random bearer token and serve it behind an HTTPS reverse proxy.</p>
+            <pre id="mcp-remote-server-command" class="mcp-server-code">export MEMORIZZ_MCP_SERVER_API_KEYS='{"client":"replace-with-a-long-random-token"}'
+memorizz mcp serve --transport streamable-http --host 0.0.0.0 --public-url https://memory.example.com{% if active_agent_id %} --agent-id {{ active_agent_id }}{% endif %}</pre>
+            <div class="mcp-actions">
+                <button class="btn btn-sm" type="button" data-copy-target="mcp-remote-server-command">Copy command</button>
+                <a class="btn btn-sm" href="https://richmondalake.github.io/memorizz/guides/mcp-server/" target="_blank" rel="noopener">Deployment guide</a>
+            </div>
+        </div>
+    </div>
+</section>
+</div>
+{% endblock %}

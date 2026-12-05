@@ -370,14 +370,14 @@ def run_automations(
     return True
 
 
-def run_proactive(
+def run_prospection(
     poll_interval: int = 30, once: bool = False, agent_ids: Optional[list] = None
 ):
-    """Scan every saved proactive agent when it is due (the headless heartbeat)."""
+    """Run scheduled prospection passes for saved agents with prospection enabled."""
     try:
         from memorizz.cli import agent_factory
         from memorizz.cli import config as cli_config
-        from memorizz.proactive import run_worker
+        from memorizz.prospection import run_worker
     except ImportError as e:
         print(f"✗ Failed to import: {e}")
         return False
@@ -393,11 +393,11 @@ def run_proactive(
         print(f"⚠ {warning}")
 
     def report(agent_id, result):
-        for suggestion in result.get("suggestions") or []:
-            print(f"{agent_id[:8]}  {result.get('status')}: {suggestion}")
+        for prospect in result.get("prospects") or []:
+            print(f"{agent_id[:8]}  {result.get('status')}: {prospect}")
 
     print(
-        "Proactive worker: scanning saved agents that have proactive set"
+        "Prospection worker: running saved agents with prospection enabled"
         + ("" if once else f", every {int(poll_interval)}s (Ctrl+C to stop)")
     )
     try:
@@ -409,11 +409,11 @@ def run_proactive(
             on_result=report,
         )
         if once:
-            print(f"{ran} scan(s) called a model.")
+            print(f"{ran} prospection pass(es) called a model.")
     except KeyboardInterrupt:
         return True
     except Exception as e:
-        print(f"✗ Proactive worker failed: {e}")
+        print(f"✗ Prospection worker failed: {e}")
         return False
     finally:
         try:
@@ -421,3 +421,10 @@ def run_proactive(
         except Exception:
             pass
     return True
+
+
+def run_proactive(
+    poll_interval: int = 30, once: bool = False, agent_ids: Optional[list] = None
+):
+    """Backwards-compatible alias for :func:`run_prospection`."""
+    return run_prospection(poll_interval=poll_interval, once=once, agent_ids=agent_ids)

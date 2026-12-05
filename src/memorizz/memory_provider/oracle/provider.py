@@ -78,6 +78,7 @@ _USER_SCOPED_MEMORY_TYPES = frozenset(
         MemoryType.SEMANTIC_CACHE,
         MemoryType.ENTITY_MEMORY,
         MemoryType.TOOL_LOG,
+        MemoryType.PROSPECTS,
         MemoryType.SKILLBOX,
     }
 )
@@ -466,6 +467,36 @@ def _tool_log_fields(ts_kind: str) -> tuple:
     )
 
 
+def _prospect_fields() -> tuple:
+    return (
+        _c("prospect_id", key=("_id", "prospect_id")),
+        _c("record_type", default="prospect"),
+        _c("agent_id"),
+        _c("memory_id"),
+        _c("thread_id"),
+        _c("user_id"),
+        _c("status", default="proposed"),
+        _c("outcome"),
+        _c("decision"),
+        _c("predicted_situation", kind="lob"),
+        _c("title"),
+        _c("message", kind="lob"),
+        _c("seed", kind="json", default=dict),
+        _c("proposed_action", kind="json", default=dict),
+        _c("source_memory_ids", kind="json", default=list),
+        _c("confidence", kind="float"),
+        _c("score", kind="float"),
+        _c("risk_tier", kind="int", default=1),
+        _c("dedup_key"),
+        _c("proposal_id"),
+        _c("external", kind="bool", default=False),
+        _c("metadata", kind="json_spread", default=dict),
+        _TS_CREATED,
+        _TS_UPDATED,
+        _c("expires_at", kind="ts"),
+    )
+
+
 _KNOWLEDGE_BASE_HEAD = (
     _c("id", key="_id", kind="uuid"),
     _c("memory_id"),
@@ -634,6 +665,7 @@ _BY_ID_SPECS: Dict[MemoryType, tuple] = {
         + (_EMB_FULL, _TS_CREATED, _TS_UPDATED),
     ),
     MemoryType.TOOL_LOG: ("tool_log_id", _tool_log_fields("ts_str_nn")),
+    MemoryType.PROSPECTS: ("prospect_id", _prospect_fields()),
     MemoryType.SUMMARIES: (
         "summary_id",
         _SUMMARY_CORE + (_EMB_FULL, _TS_CREATED),
@@ -701,6 +733,7 @@ _LIST_SPECS: Dict[MemoryType, tuple] = {
         None,
     ),
     MemoryType.TOOL_LOG: (_tool_log_fields("ts_str"), "timestamp"),
+    MemoryType.PROSPECTS: (_prospect_fields(), "created_at"),
     MemoryType.PERSONAS: (
         _PERSONA_CORE + (_EMB_OPT, _TS_CREATED, _TS_UPDATED),
         None,
@@ -2211,6 +2244,31 @@ class OracleProvider(
             ("tool_call_id", "VARCHAR2(255)"),
             ("thread_id", "VARCHAR2(255)"),
         ],
+        MemoryType.PROSPECTS: [
+            ("prospect_id", "VARCHAR2(255)"),
+            ("record_type", "VARCHAR2(64) DEFAULT 'prospect'"),
+            ("agent_id", "VARCHAR2(255)"),
+            ("memory_id", "VARCHAR2(255)"),
+            ("thread_id", "VARCHAR2(255)"),
+            ("user_id", "VARCHAR2(255)"),
+            ("status", "VARCHAR2(32) DEFAULT 'proposed'"),
+            ("outcome", "VARCHAR2(64)"),
+            ("decision", "VARCHAR2(64)"),
+            ("predicted_situation", "CLOB"),
+            ("title", "VARCHAR2(512)"),
+            ("message", "CLOB"),
+            ("seed", "CLOB"),
+            ("proposed_action", "CLOB"),
+            ("source_memory_ids", "CLOB"),
+            ("confidence", "NUMBER(5,4)"),
+            ("score", "NUMBER(7,4)"),
+            ("risk_tier", "NUMBER(2) DEFAULT 1"),
+            ("dedup_key", "VARCHAR2(255)"),
+            ("proposal_id", "VARCHAR2(255)"),
+            ("external", "NUMBER(1) DEFAULT 0"),
+            ("metadata", "CLOB"),
+            ("expires_at", "TIMESTAMP"),
+        ],
     }
 
     def _load_schema_catalog(self, cursor: Any) -> Dict[str, Any]:
@@ -3264,6 +3322,8 @@ class OracleProvider(
             return self._store_entity_memory(data)
         elif memory_store_type == MemoryType.TOOL_LOG:
             return self._store_tool_log(data)
+        elif memory_store_type == MemoryType.PROSPECTS:
+            return self._store_prospect(data)
         else:
             raise ValueError(f"Unsupported memory type: {memory_store_type}")
 
@@ -4638,6 +4698,135 @@ class OracleProvider(
         )
         return tool_log_id
 
+    def _store_prospect(self, data: Dict[str, Any]) -> str:
+        """Upsert a prospect or prospection state row in the prospects table."""
+        prospect_id = str(
+            data.get("prospect_id") or data.get("id") or data.get("_id") or uuid.uuid4()
+        )
+        explicit_cols = {
+            "id",
+            "_id",
+            "prospect_id",
+            "record_type",
+            "agent_id",
+            "memory_id",
+            "thread_id",
+            "user_id",
+            "status",
+            "outcome",
+            "decision",
+            "predicted_situation",
+            "title",
+            "message",
+            "seed",
+            "proposed_action",
+            "source_memory_ids",
+            "confidence",
+            "score",
+            "risk_tier",
+            "dedup_key",
+            "proposal_id",
+            "external",
+            "metadata",
+            "created_at",
+            "updated_at",
+            "expires_at",
+        }
+        metadata = (
+            dict(data.get("metadata") or {})
+            if isinstance(data.get("metadata"), dict)
+            else {}
+        )
+        for key, value in data.items():
+            if key not in explicit_cols:
+                metadata[key] = value
+        record_id = uuid.uuid4().bytes
+        columns = [
+            "record_type",
+            "agent_id",
+            "memory_id",
+            "thread_id",
+            "user_id",
+            "status",
+            "outcome",
+            "decision",
+            "predicted_situation",
+            "title",
+            "message",
+            "seed",
+            "proposed_action",
+            "source_memory_ids",
+            "confidence",
+            "score",
+            "risk_tier",
+            "dedup_key",
+            "proposal_id",
+            "external",
+            "metadata",
+            "expires_at",
+        ]
+        params: Dict[str, Any] = {
+            "id": record_id,
+            "prospect_id": prospect_id,
+            "record_type": str(data.get("record_type") or "prospect"),
+            "agent_id": data.get("agent_id"),
+            "memory_id": data.get("memory_id"),
+            "thread_id": data.get("thread_id"),
+            "user_id": data.get("user_id"),
+            "status": str(data.get("status") or "proposed"),
+            "outcome": data.get("outcome"),
+            "decision": data.get("decision"),
+            "predicted_situation": data.get("predicted_situation"),
+            "title": data.get("title"),
+            "message": data.get("message"),
+            "seed": self._ensure_json_text(
+                self._sanitize_for_json(data.get("seed") or {})
+            ),
+            "proposed_action": self._ensure_json_text(
+                self._sanitize_for_json(data.get("proposed_action") or {})
+            ),
+            "source_memory_ids": self._ensure_json_text(
+                self._sanitize_for_json(data.get("source_memory_ids") or [])
+            ),
+            "confidence": data.get("confidence"),
+            "score": data.get("score"),
+            "risk_tier": int(data.get("risk_tier", 1))
+            if data.get("risk_tier") is not None
+            else 1,
+            "dedup_key": data.get("dedup_key"),
+            "proposal_id": data.get("proposal_id"),
+            "external": 1 if data.get("external") else 0,
+            "metadata": self._ensure_json_text(self._sanitize_for_json(metadata)),
+            "expires_at": self._timestamp_bind(
+                MemoryType.PROSPECTS, "expires_at", data.get("expires_at")
+            ),
+        }
+        table_name = self._get_table_name(MemoryType.PROSPECTS)
+        update_sql = f"""
+            UPDATE {table_name} SET
+                {", ".join(f"{col} = :{col}" for col in columns)},
+                updated_at = {UTC_NOW_SQL}
+            WHERE prospect_id = :prospect_id
+        """
+        insert_sql = f"""
+            INSERT INTO {table_name} (
+                id, prospect_id, {", ".join(columns)}, created_at, updated_at
+            ) VALUES (
+                :id, :prospect_id, {", ".join(f":{col}" for col in columns)}, {UTC_NOW_SQL}, {UTC_NOW_SQL}
+            )
+        """
+        update_params = {k: v for k, v in params.items() if k != "id"}
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(update_sql, update_params)
+            if cursor.rowcount == 0:
+                try:
+                    cursor.execute(insert_sql, params)
+                except oracledb.IntegrityError:
+                    cursor.execute(update_sql, update_params)
+            conn.commit()
+        return prospect_id
+
     @staticmethod
     def _coerce_utc_timestamp_bind(value: Any, *, naive: str = "utc") -> Any:
         """Bind ``value`` for a plain TIMESTAMP column, as naive UTC.
@@ -5226,6 +5415,7 @@ class OracleProvider(
     _LOGICAL_ID_COLUMNS = {
         MemoryType.WORKFLOW_MEMORY: "workflow_id",
         MemoryType.TOOL_LOG: "tool_log_id",
+        MemoryType.PROSPECTS: "prospect_id",
         MemoryType.SUMMARIES: "summary_id",
         MemoryType.ENTITY_MEMORY: "entity_id",
         MemoryType.SEMANTIC_CACHE: "cache_key",
@@ -6384,6 +6574,41 @@ class OracleProvider(
                 "timestamp_fields": {"timestamp"},
                 "has_updated_at": False,
             },
+            MemoryType.PROSPECTS: {
+                "id_field": "prospect_id",
+                "fields": {
+                    "record_type",
+                    "agent_id",
+                    "memory_id",
+                    "thread_id",
+                    "user_id",
+                    "status",
+                    "outcome",
+                    "decision",
+                    "predicted_situation",
+                    "title",
+                    "message",
+                    "seed",
+                    "proposed_action",
+                    "source_memory_ids",
+                    "confidence",
+                    "score",
+                    "risk_tier",
+                    "dedup_key",
+                    "proposal_id",
+                    "external",
+                    "metadata",
+                    "expires_at",
+                },
+                "json_fields": {
+                    "seed",
+                    "proposed_action",
+                    "source_memory_ids",
+                    "metadata",
+                },
+                "timestamp_fields": {"expires_at"},
+                "has_updated_at": True,
+            },
             MemoryType.SHARED_MEMORY: {
                 "id_field": "memory_id",
                 "fields": {
@@ -6634,6 +6859,7 @@ class OracleProvider(
             MemoryType.WORKFLOW_MEMORY,
             MemoryType.SUMMARIES,
             MemoryType.ENTITY_MEMORY,
+            MemoryType.PROSPECTS,
         }:
             return self._update_relational_by_id(id, data, memory_store_type)
 
@@ -7129,6 +7355,7 @@ class OracleProvider(
             ("semantic_cache", "memory_id", "user_id", "agent_id"),
             ("workflow_memory", "memory_id", "user_id", "agent_id"),
             ("tool_log", "memory_id", "user_id", "agent_id"),
+            ("prospects", "memory_id", "user_id", "agent_id"),
             ("skillbox", None, "user_id", "agent_id"),
             ("summaries", "memory_id", "user_id", "agent_id"),
             ("entity_memory", "memory_id", "user_id", "agent_id"),
@@ -8505,6 +8732,21 @@ class OracleProvider(
 
             for memory_id in dict.fromkeys(memagent.memory_ids or []):
                 self.delete_memory_units(memory_id, agent_id=agent_id)
+            try:
+                with self._get_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        f"DELETE FROM {self._get_table_name(MemoryType.PROSPECTS)} "
+                        "WHERE agent_id = :agent_id",
+                        {"agent_id": str(agent_id)},
+                    )
+                    conn.commit()
+            except Exception as exc:
+                logger.debug(
+                    "Prospects for %s were not removed on cascade: %s",
+                    agent_id,
+                    exc,
+                )
             try:
                 jv = self._observability_json_value
                 with self._get_connection() as conn:

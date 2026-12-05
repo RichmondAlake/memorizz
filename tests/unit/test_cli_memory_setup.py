@@ -168,7 +168,9 @@ def test_confirmed_creation_provisions_all_views_saves_manifest_and_configuratio
         input=f"create\n{api.parent_id}\nMy memory\nnone\n\ny\n",
     )
     assert result.exit_code == 0, result.output
-    assert len(api.views) == 17
+    # One view per memory type's database, prospects included.
+    assert len(api.views) == 18
+    assert any(view["name"] == "Prospects" for view in api.views)
     saved = dotenv_values(".env")
     assert saved["MEMORIZZ_NOTION_DATA_SOURCE_ID"] == api.data_source_id
     from pathlib import Path

@@ -159,6 +159,12 @@ def test_presets_share_one_source_of_truth():
         "notion",
         "google-calendar",
         "gmail",
+        "google-drive",
+        "github",
+        "linear",
+        "sentry",
+        "x",
+        "linkedin",
     }
     assert [row["key"] for row in catalog.presets("mail")] == ["gmail"]
     gmail = catalog.preset_config(
@@ -342,11 +348,7 @@ def test_catalog_api_and_preset_attach(ui, registry):
     client, provider, _ = ui
 
     empty = client.get("/api/mcp/catalog").json()
-    assert [row["key"] for row in empty["presets"]] == [
-        "notion",
-        "google-calendar",
-        "gmail",
-    ]
+    assert [row["key"] for row in empty["presets"]] == list(catalog.PRESETS)
     assert empty["servers"] == [] and not registry
 
     found = client.get("/api/mcp/catalog?q=tasks").json()
@@ -426,7 +428,10 @@ def test_productivity_template_creates_agent_with_three_connections(ui):
     )
     assert created.status_code == 303, created.text
     location = created.headers["location"]
-    assert location.startswith("/mcp?agent_id=") and "created=productivity" in location
+    assert (
+        location.startswith("/connectors?agent_id=")
+        and "created=productivity" in location
+    )
 
     agent_id = location.split("agent_id=")[1].split("&")[0]
     agent = provider.agents[agent_id]

@@ -160,7 +160,7 @@ def test_read_only_ui_refuses_both_changes(home, provider, monkeypatch):
             client.post(f"/api/connected-apps/{grant_id}/disconnect").status_code == 403
         )
         assert len(client.get("/api/connected-apps").json()["apps"]) == 1
-        page = client.get("/settings").text
+        page = client.get("/connected-apps").text
     assert store.grant(grant_id)["revoked_at"] is None
     section = page[page.index('id="connected-apps"') :]
     assert "Grok" in section
@@ -197,12 +197,16 @@ def test_cross_site_changes_are_refused(home):
     assert OAuthStore().grant(grant_id)["revoked_at"] is None
 
 
-def test_settings_page_lists_apps_with_their_names_escaped(home, provider):
+def test_connected_apps_page_lists_apps_with_their_names_escaped(home, provider):
     client = _client()
     with _connected(provider):
-        empty = client.get("/settings").text
-    assert 'href="#connected-apps"' in empty
+        settings = client.get("/settings").text
+        empty = client.get("/connected-apps").text
+    # Settings points at the page that now holds them.
+    assert 'href="/connected-apps"' in settings
     assert 'id="connected-apps"' in empty
+    assert 'href="/connected-apps" class="nav-item active"' in empty
+    assert "memorizz mcp serve --transport streamable-http" in empty
     assert "No apps are connected yet" in empty
     assert 'id="apps-empty" hidden' not in empty
     assert "memorizz mcp apps serve --tunnel" in empty
@@ -213,7 +217,7 @@ def test_settings_page_lists_apps_with_their_names_escaped(home, provider):
         "client-x", "<img src=x onerror=alert(1)>", "ada", [READ_SCOPE, WRITE_SCOPE]
     )
     with _connected(provider):
-        page = client.get("/settings").text
+        page = client.get("/connected-apps").text
     assert "<img src=x onerror=alert(1)>" not in page
     assert "&lt;img src=x onerror=alert(1)&gt;" in page
     assert "Read and save" in page
@@ -248,7 +252,7 @@ def test_the_list_says_when_an_app_shares_the_local_agents_memory(home, provider
     assert app["shared"] is True
     assert app["memory_of"] == "Your local agents"
     with _connected(provider):
-        page = client.get("/settings").text
+        page = client.get("/connected-apps").text
     assert "Your local agents" in page
     assert LOCAL_AGENTS_PRINCIPAL not in page
     assert 'id="apps-shared"' in page

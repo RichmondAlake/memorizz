@@ -308,6 +308,9 @@ def _load_thread_memories(
             memory_id,
         ),
         "tool_log": _load_thread_tool_log_memory(memory_id=memory_id, limit=20),
+        "prospects": _load_thread_prospects_memory(
+            agent_id=agent_id, memory_id=memory_id, limit=25
+        ),
     }
 
 
@@ -567,6 +570,50 @@ def _serialize_summary_memory_item(document: Dict[str, Any]) -> Dict[str, Any]:
             document.get("memory_id") or document.get("memoryId")
         ).strip(),
     }
+
+
+def _load_thread_prospects_memory(
+    agent_id: str, memory_id: str, limit: int = 25
+) -> List[Dict[str, Any]]:
+    """Load stored prospects for this agent and active thread."""
+    provider = _state.get("provider")
+    if not provider or not agent_id:
+        return []
+    try:
+        from ...prospection import ProspectStore
+
+        store = ProspectStore(provider, agent_id)
+        items = store.list_prospects(
+            memory_id=_to_text(memory_id).strip() or None,
+            include_expired=True,
+            limit=limit,
+        )
+    except Exception as exc:
+        logger.debug("Failed to load prospects memory for %s: %s", agent_id, exc)
+        return []
+    out: List[Dict[str, Any]] = []
+    for p in items:
+        d = p.to_dict()
+        action = d.get("proposed_action") or {}
+        out.append(
+            {
+                "prospect_id": d.get("prospect_id") or d.get("id") or "",
+                "title": d.get("title") or "",
+                "predicted_situation": d.get("predicted_situation") or "",
+                "message": d.get("message") or "",
+                "status": d.get("status") or "proposed",
+                "outcome": d.get("outcome") or "",
+                "risk_tier": d.get("risk_tier", 1),
+                "risk_label": d.get("risk_label") or f"Tier {d.get('risk_tier', 1)}",
+                "score": d.get("score", 0.0),
+                "confidence": d.get("confidence", 0.0),
+                "tool_or_workflow": action.get("tool_or_workflow") or "",
+                "source_memory_ids": list(d.get("source_memory_ids") or []),
+                "expires_at": d.get("expires_at") or "",
+                "created_at": d.get("created_at") or "",
+            }
+        )
+    return out
 
 
 def _load_thread_tool_log_memory(
@@ -1393,6 +1440,7 @@ async def agent_playground(
     entity_memory: List[Dict[str, Any]] = []
     summary_memory: List[Dict[str, Any]] = []
     tool_log_memory: List[Dict[str, Any]] = []
+    prospects_memory: List[Dict[str, Any]] = []
     knowledge_base_memory: List[Dict[str, Any]] = []
     threads: List[Dict[str, Any]] = []
     default_memory_id = ""
@@ -1439,6 +1487,11 @@ async def agent_playground(
             entity_memory = thread_memory["entity"]
             summary_memory = thread_memory["summary"]
             tool_log_memory = thread_memory["tool_log"]
+            prospects_memory = thread_memory["prospects"]
+        else:
+            prospects_memory = _load_thread_prospects_memory(
+                agent_id=agent_id, memory_id="", limit=25
+            )
         # Knowledge base entries are agent-scoped, not thread-scoped.
         knowledge_base_memory = _load_agent_knowledge_base(agent)
         # Learned skills are agent-scoped, not thread-scoped.
@@ -1619,6 +1672,7 @@ async def agent_playground(
             "entity_memory": entity_memory,
             "summary_memory": summary_memory,
             "tool_log_memory": tool_log_memory,
+            "prospects_memory": prospects_memory,
             "knowledge_base_memory": knowledge_base_memory,
             "token_stats": token_stats,
             "error": error,
@@ -2332,7 +2386,7 @@ def _delete_conversation(
         owner = row.get("agent_id")
         return not owner or str(owner) == agent_id
 
-    counts = {"messages": 0, "summaries": 0, "tool_logs": 0}
+    counts = {"messages": 0, "summaries": 0, "tool_logs": 0, "prospects": 0}
     rows = provider.retrieve_conversation_history_ordered_by_timestamp(
         memory_id=memory_id
     )
@@ -2360,6 +2414,16 @@ def _delete_conversation(
             if candidate and provider.delete_by_id(str(candidate), MemoryType.TOOL_LOG):
                 counts["tool_logs"] += 1
                 break
+    for prow in provider.list_all(MemoryType.PROSPECTS) or []:
+        if (
+            isinstance(prow, dict)
+            and prow.get("record_type", "prospect") != "prospection_state"
+            and mine(prow)
+            and prow.get("memory_id") == memory_id
+        ):
+            pid = prow.get("prospect_id") or row_id(prow)
+            if pid and provider.delete_by_id(str(pid), MemoryType.PROSPECTS):
+                counts["prospects"] += 1
     # Captured inputs contain conversation content. Remove this thread's
     # snapshots too; the content-free change journal can retain deletion metadata.
     from ...observability.context_snapshots import RECORD_TYPE
@@ -2601,6 +2665,7 @@ async def agent_playground_thread(
     entity_memory = thread_memory["entity"]
     summary_memory = thread_memory["summary"]
     tool_log_memory = thread_memory["tool_log"]
+    prospects_memory = thread_memory["prospects"]
     token_stats = _build_token_stats(
         agent,
         messages,
@@ -2627,6 +2692,7 @@ async def agent_playground_thread(
         "entity_memory": entity_memory,
         "summary_memory": summary_memory,
         "tool_log_memory": tool_log_memory,
+        "prospects_memory": prospects_memory,
         "token_stats": token_stats,
         # Same count as the conversation list: messages, not run traces.
         "message_count": sum(
@@ -2692,7 +2758,7 @@ async def agent_playground_config_update(request: Request, agent_id: str):
     parsed_skill_paths = None
     parse_error = None
 
-    # MCP servers are edited only on the MCP connections page, which keeps
+    # MCP servers are edited only on the Connectors page, which keeps
     # their credentials encrypted; this form never replaces them.
     if raw_skill_paths is not None:
         parsed_skill_paths, parse_error = _parse_skill_paths_json(str(raw_skill_paths))

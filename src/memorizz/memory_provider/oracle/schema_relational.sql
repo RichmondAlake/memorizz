@@ -518,6 +518,44 @@ CREATE INDEX idx_tool_log_tool_name ON tool_log(tool_name);
 CREATE INDEX idx_tool_log_user_id ON tool_log(user_id);
 
 -- ==============================================================================
+-- PROSPECTS TABLE (Prospection loop predictions, proposed actions, and state)
+-- ==============================================================================
+CREATE TABLE prospects (
+    id RAW(16) DEFAULT SYS_GUID() PRIMARY KEY,
+    prospect_id VARCHAR2(255) UNIQUE NOT NULL,
+    record_type VARCHAR2(64) DEFAULT 'prospect',
+    agent_id VARCHAR2(255),
+    memory_id VARCHAR2(255),
+    thread_id VARCHAR2(255),
+    user_id VARCHAR2(255),                    -- Multi-tenant scope (NULL = legacy/anonymous)
+    status VARCHAR2(32) DEFAULT 'proposed',
+    outcome VARCHAR2(64),
+    decision VARCHAR2(64),
+    predicted_situation CLOB,
+    title VARCHAR2(512),
+    message CLOB,
+    seed CLOB CHECK (seed IS JSON),
+    proposed_action CLOB CHECK (proposed_action IS JSON),
+    source_memory_ids CLOB CHECK (source_memory_ids IS JSON),
+    confidence NUMBER(5,4),
+    score NUMBER(7,4),
+    risk_tier NUMBER(2) DEFAULT 1,
+    dedup_key VARCHAR2(255),
+    proposal_id VARCHAR2(255),
+    external NUMBER(1) DEFAULT 0,
+    metadata CLOB CHECK (metadata IS JSON),
+    created_at TIMESTAMP DEFAULT SYS_EXTRACT_UTC(SYSTIMESTAMP),
+    updated_at TIMESTAMP DEFAULT SYS_EXTRACT_UTC(SYSTIMESTAMP),
+    expires_at TIMESTAMP
+);
+
+-- Indexes
+CREATE INDEX idx_prospects_agent_user_status ON prospects(agent_id, user_id, status);
+CREATE INDEX idx_prospects_memory_id ON prospects(memory_id);
+CREATE INDEX idx_prospects_dedup_key ON prospects(dedup_key);
+CREATE INDEX idx_prospects_expires_at ON prospects(expires_at);
+
+-- ==============================================================================
 -- AUTOMATIONS TABLES (Durable scheduling + run history)
 -- ==============================================================================
 CREATE TABLE automation_jobs (
@@ -681,6 +719,7 @@ COMMENT ON TABLE summaries IS 'Memory summaries for compression';
 COMMENT ON TABLE semantic_cache IS 'Query-response semantic cache';
 COMMENT ON TABLE entity_memory IS 'Structured entity facts and profiles';
 COMMENT ON TABLE tool_log IS 'Tool execution logs for context window offloading';
+COMMENT ON TABLE prospects IS 'Prospection loop predictions, proposed actions, outcome traces, and scheduler state';
 COMMENT ON TABLE automation_jobs IS 'Durable scheduled automation jobs';
 COMMENT ON TABLE automation_runs IS 'Execution history for automation jobs';
 COMMENT ON TABLE automation_deliveries IS 'Delivery attempts for automation runs';

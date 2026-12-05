@@ -964,23 +964,33 @@ records from retrieval with a reversible `retention_state` instead of deleting
 them. See the [Learning Control Plane guide](../guides/learning-control-plane.md)
 and the [forgetting mechanism](../guides/forgetting-mechanism.md).
 
-## MCP connections
+## Connectors and MCP connections
 
-Configure, authorize, inspect, and call local or remote MCP servers without
-leaving the terminal:
+Connect a service once for your account, sign in once, and switch it on for
+the agents that need it ([Connectors](../guides/connectors.md)):
 
 ```bash
-# Notion hosted MCP (OAuth); /connect notion does both in the chat
-memorizz mcp add notion --preset notion
-memorizz mcp login notion
+# Notion (OAuth); /connect notion does all of it in the chat
+memorizz connectors add notion
+memorizz connectors login notion
 
-# Google Calendar hosted MCP (OAuth client from Google Cloud Console)
-memorizz mcp add calendar --preset google-calendar \
+# GitHub signs in with a personal access token
+memorizz connectors add github --token "$GITHUB_PAT"
+
+# Google Calendar, X and LinkedIn need your own app's OAuth client
+memorizz connectors add google-calendar \
   --client-id "$GOOGLE_OAUTH_CLIENT_ID" \
   --client-secret "$GOOGLE_OAUTH_CLIENT_SECRET"
-memorizz mcp login calendar
+memorizz connectors login google-calendar
 
-# Inspect or invoke
+# Which agents use which, and switching one on for another agent
+memorizz connectors list
+memorizz connectors enable github --agent "Release bot"
+```
+
+Inspect, call and approve MCP tools without leaving the terminal:
+
+```bash
 memorizz mcp list
 memorizz mcp test notion
 memorizz mcp tools notion --json

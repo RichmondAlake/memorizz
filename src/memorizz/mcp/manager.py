@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .._env_io import memorizz_home
 from ..approval import ApprovalStatus, ApprovalStore, default_approval_store
+from . import connectors as _connectors
 from .audit import MCPAuditLogger
 from .credentials import (
     CredentialStore,
@@ -392,6 +393,9 @@ class MCPClientManager:
                     f"MCP server entry {index + 1} must be an object"
                 )
             raw = dict(raw_value)
+            if raw.get("connector") and self.owner_id != _connectors.OWNER_ID:
+                # Location and sign-in come from the account-level connector.
+                raw = _connectors.resolve(raw, credential_store=self.credential_store)
             name = str(raw.get("name") or "").strip()
             if not name:
                 raise MCPConfigurationError(
@@ -516,17 +520,24 @@ class MCPClientManager:
         return self.get_server(name).public_dict()
 
     def remove_server(self, server_name: str, delete_credentials: bool = True) -> bool:
+        """Remove a server. A connector's credentials stay: other agents use
+        them, and removing the connector itself is what deletes them."""
         server = self._servers.pop(server_name, None)
         if not server:
             return False
-        if delete_credentials and server.auth.credential_ref:
+        if delete_credentials and server.auth.credential_ref and not server.connector:
             self.credential_store.delete(server.auth.credential_ref)
         return True
 
     # -------------------------------------------------------------- credentials
 
     def disconnect(self, server_name: str) -> bool:
+        """Sign out. For a connector this signs every agent out of it."""
         server = self.get_server(server_name)
+        if server.connector:
+            return _connectors.sign_out(
+                server.connector, credential_store=self.credential_store
+            )
         if not server.auth.credential_ref:
             return False
         return self.credential_store.delete(server.auth.credential_ref)
@@ -552,12 +563,18 @@ class MCPClientManager:
                         and not record.get("sign_in_lapsed_at")
                     )
                 )
+                if authenticated and server.transport == "builtin":
+                    from .builtin import sign_in_problem
+
+                    authenticated = sign_in_problem(server, record) is None
                 statuses.append(
                     {
                         "name": server.name,
+                        "connector": server.connector,
                         "transport": server.transport,
                         "url": server.url,
                         "command": server.command,
+                        "builtin": server.builtin,
                         "enabled": server.enabled,
                         "auth_type": server.auth.type,
                         "authenticated": authenticated,
@@ -646,7 +663,15 @@ class MCPClientManager:
 
         transport = None
         managed_http_client = None
-        if server.transport == "stdio":
+        if server.transport == "builtin":
+            from .builtin import build_server, sign_in_problem
+
+            problem = sign_in_problem(server, self._credential_record(server))
+            if problem:
+                raise MCPAuthorizationRequired(problem, server.name)
+            # An MCP server built here, connected in-process.
+            transport = build_server(server, self.credential_store)
+        elif server.transport == "stdio":
             resolved_command = validate_stdio_command(server.command or "")
             record = self._credential_record(server)
             stdio_env = record.get("stdio_env")
@@ -1492,10 +1517,10 @@ class MCPClientManager:
     @staticmethod
     def _server_fingerprint(server: MCPServerConfig) -> str:
         """Identifies where a server's tools came from, not its credentials."""
-        raw = json.dumps(
-            [server.transport, server.url, server.command, list(server.args)],
-            sort_keys=True,
-        )
+        location = [server.transport, server.url, server.command, list(server.args)]
+        if server.builtin:
+            location.append(server.builtin)
+        raw = json.dumps(location, sort_keys=True)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
     def _read_tool_catalog(self) -> Dict[str, Any]:
@@ -1521,31 +1546,53 @@ class MCPClientManager:
                     "annotations": tool.get("annotations") or {},
                 }
             )
-        path = self._tool_catalog_path()
+        entry = {
+            "fingerprint": self._server_fingerprint(server),
+            "listed_at": datetime.now(timezone.utc).isoformat(),
+            "tools": rows,
+        }
+        targets = [(self._tool_catalog_path(), server.name)]
+        if server.connector and self.owner_id != _connectors.OWNER_ID:
+            # Every agent with this connector on can use the listing at once.
+            targets.append((_connectors.tool_listing_path(), server.connector))
+        for path, key in targets:
+            try:
+                catalog = self._read_json(path)
+                catalog[key] = entry
+                path.parent.mkdir(parents=True, exist_ok=True)
+                temporary = path.with_suffix(".tmp")
+                temporary.write_text(json.dumps(catalog), encoding="utf-8")
+                os.replace(temporary, path)
+            except OSError as exc:
+                logger.debug("Could not cache MCP tools for %s: %s", server.name, exc)
+
+    @staticmethod
+    def _read_json(path: Path) -> Dict[str, Any]:
         try:
-            catalog = self._read_tool_catalog()
-            catalog[server.name] = {
-                "fingerprint": self._server_fingerprint(server),
-                "listed_at": datetime.now(timezone.utc).isoformat(),
-                "tools": rows,
-            }
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_suffix(".tmp")
-            temporary.write_text(json.dumps(catalog), encoding="utf-8")
-            os.replace(temporary, path)
-        except OSError as exc:
-            logger.debug("Could not cache MCP tools for %s: %s", server.name, exc)
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
 
     def cached_tools(self, server_name: str) -> List[Dict[str, Any]]:
         """Tools from the last successful listing of this server, if unchanged.
 
-        Blocked tools and tools outside an allowlist are left out.
+        A connector's tools may have been listed by another agent or on the
+        Connectors page. Blocked tools and tools outside an allowlist are
+        left out.
         """
         server = self.get_server(server_name)
+        fingerprint = self._server_fingerprint(server)
         entry = self._read_tool_catalog().get(server.name)
+        if (
+            not isinstance(entry, dict) or entry.get("fingerprint") != fingerprint
+        ) and server.connector:
+            entry = self._read_json(_connectors.tool_listing_path()).get(
+                server.connector
+            )
         if not isinstance(entry, dict):
             return []
-        if entry.get("fingerprint") != self._server_fingerprint(server):
+        if entry.get("fingerprint") != fingerprint:
             return []
         return [
             dict(tool)
@@ -1582,6 +1629,8 @@ class MCPClientManager:
         flow = PendingOAuthFlow(
             owner_id=self.owner_id, server_name=server.name, return_to=return_to
         )
+        if server.transport == "builtin":
+            return self._begin_builtin_oauth(server, flow)
 
         async def redirect_handler(url: str) -> None:
             flow.authorization_url = url
@@ -1693,6 +1742,81 @@ class MCPClientManager:
             "state": flow.state,
         }
 
+    def _begin_builtin_oauth(
+        self, server: MCPServerConfig, flow: PendingOAuthFlow
+    ) -> Dict[str, Any]:
+        """Browser sign-in for a built-in connector (plain OAuth 2.0)."""
+        from .builtin import begin_sign_in
+
+        request, finish = begin_sign_in(server)
+        flow.authorization_url = request.url
+        flow.state = request.state
+        oauth_flows.add(flow)
+
+        def worker() -> None:
+            try:
+                if not flow.callback_ready.wait(SIGN_IN_SECONDS):
+                    raise MCPAuthorizationRequired("Sign-in timed out", server.name)
+                if flow.error:
+                    raise MCPAuthorizationRequired(flow.error, server.name)
+                if not flow.code:
+                    raise MCPAuthorizationRequired(
+                        "The sign-in came back without an authorization code",
+                        server.name,
+                    )
+                flow.result = finish(self.credential_store, flow.code)
+            except BaseException as exc:
+                safe = self._safe_error(exc, server)
+                flow.error = safe.message
+                flow.result = safe.to_dict()
+            finally:
+                flow.completed.set()
+
+        threading.Thread(target=worker, daemon=True).start()
+        return {
+            "ok": True,
+            "server_name": server.name,
+            "authorization_url": request.url,
+            "state": request.state,
+        }
+
+    def _authorize_builtin_interactive(
+        self,
+        server: MCPServerConfig,
+        url_handler: AuthorizationURLHandler,
+        reader: AuthorizationCallbackReader,
+    ) -> Dict[str, Any]:
+        """Terminal sign-in for a built-in connector."""
+        from .builtin import begin_sign_in
+
+        try:
+            request, finish = begin_sign_in(server)
+            url_handler(request.url)
+            params = parse_qs(urlparse(reader()).query)
+            error = (params.get("error_description") or params.get("error") or [None])[
+                0
+            ]
+            if error:
+                raise MCPAuthorizationRequired(
+                    f"Sign-in was refused: {error}", server.name
+                )
+            if (params.get("state") or [None])[0] != request.state:
+                raise MCPAuthorizationRequired(
+                    "The sign-in came back for a different request; try again",
+                    server.name,
+                )
+            code = (params.get("code") or [None])[0]
+            if not code:
+                raise MCPAuthorizationRequired(
+                    "The sign-in came back without an authorization code",
+                    server.name,
+                )
+            result = finish(self.credential_store, code)
+            self._record_metric(server.name, "oauth", True)
+            return result
+        except BaseException as exc:
+            return self._safe_error(exc, server).to_dict()
+
     @staticmethod
     def complete_oauth_callback(
         *,
@@ -1756,6 +1880,8 @@ class MCPClientManager:
 
         url_handler = on_authorization_url or default_url_handler
         reader = callback_reader or default_callback_reader
+        if server.transport == "builtin":
+            return self._authorize_builtin_interactive(server, url_handler, reader)
 
         async def redirect_handler(url: str) -> None:
             await asyncio.to_thread(url_handler, url)

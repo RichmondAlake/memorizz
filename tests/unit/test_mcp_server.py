@@ -17,6 +17,7 @@ from typer.testing import CliRunner
 
 from memorizz.approval import SQLiteApprovalStore
 from memorizz.cli.app import app
+from memorizz.enums import MemoryType
 from memorizz.mcp import MCPClientManager
 from memorizz.mcp_server import (
     MemorizzMCPServerConfig,
@@ -853,7 +854,7 @@ def test_memorizz_server_works_over_real_stdio_protocol(tmp_path, monkeypatch):
     archive = exported["archive"]
     assert archive["format"] == "memorizz.memory"
     assert archive["version"] == 1
-    assert len(archive["stores"]) == 13
+    assert len(archive["stores"]) == len(MemoryType)
     assert archive["stores"]["knowledge_base"][0]["data"]["content"] == (
         "stored over MCP"
     )

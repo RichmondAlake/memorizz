@@ -71,11 +71,13 @@ Build persistent agents with `MemAgent` and `MemAgentBuilder`. Choose
 - **Coordination:** delegate work to specialist agents, share memory, run
   scheduled automations, and start [timers](docs/guides/automations.md#timers)
   that count down live in the CLI and the chat.
-- **Proactive agents:** with `proactive=True` an agent offers a next step
-  from what you are doing and what it remembers; at `"medium"` and `"high"`
-  it takes the step. What runs without you is decided by each tool's declared
-  side effects, and a tool that needs approval always waits. See
-  [proactive agents](docs/guides/proactive-agents.md).
+- **Prospection loop (proactive mode):** with `prospection=True` a background
+  pass reads what the agent remembers, its tools and its saved workflows, and
+  proposes the likely next step, citing the memories it came from. At
+  `"medium"` it also runs read-only preparation and at `"high"` steps it can
+  undo; anything that sends or deletes always waits for you. Prospects are kept
+  out of ordinary recall, and the loop stays inside a daily token budget. Off
+  by default. See [prospection loop](docs/guides/prospection.md).
 - **Interfaces:** use the Python SDK, interactive CLI, local web UI, or expose
   Memorizz as an MCP server.
 
@@ -221,9 +223,10 @@ Memory persists under `~/.memorizz/memory` by default. Save `agent.agent_id` to
 
 - [Memory-first tutorials](examples/zero_to_hero/README.md)
 - [Persistent notes and searchable history: filesystem and Oracle notebooks](examples/context_engineering/README.md)
+- [Connectors](docs/guides/connectors.md): Notion, Gmail, GitHub, Linear, Sentry, X and LinkedIn, connected once and shared by your agents
 - [MCP connectivity](docs/guides/mcp-connectivity.md) and [MCP server](docs/guides/mcp-server.md)
 - [Automations and timers](docs/guides/automations.md) and [multi-user applications](docs/guides/multi-tenant.md)
-- [Proactive agents](docs/guides/proactive-agents.md): suggestions, levels, scanning and prediction
+- [Prospection loop](docs/guides/prospection.md): proactive mode, with proposals that cite their sources, risk tiers, tick modes and outcome metrics
 - [Observability](docs/observability-ui.md) and [evaluation suite](docs/evaluation-suite.md)
 - [Usage, cost and memory analytics](docs/usage-analytics.md)
 - [Persona learning](docs/guides/persona-learning.md) and [account-owned persona evolution](docs/persona-evolution-hosts.md)

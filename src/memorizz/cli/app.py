@@ -21,6 +21,7 @@ from rich.markup import escape
 from .._env_io import env_bool, resolve_oracle_in_database_embedding_from_env
 from . import config as cfg
 from .agent_commands import agents_app
+from .connectors_commands import connectors_app
 from .desktop_commands import desktop_app
 from .eval_commands import eval_app
 from .finetune_commands import finetune_app
@@ -40,6 +41,7 @@ app = typer.Typer(
     pretty_exceptions_show_locals=False,
 )
 
+app.add_typer(connectors_app, name="connectors")
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(notion_app, name="notion")
 app.add_typer(memory_app, name="memory")
@@ -410,23 +412,44 @@ def automations_run(
     raise typer.Exit(0 if ok else 1)
 
 
-proactive_app = typer.Typer(help="Proactive agents: the scanning worker.")
-app.add_typer(proactive_app, name="proactive")
-
-
-@proactive_app.command(
-    "run", help="Scan saved proactive agents on their schedule, with nobody asking."
+prospection_app = typer.Typer(
+    help="Prospection loop: run background passes for saved agents."
 )
-def proactive_run(
+app.add_typer(prospection_app, name="prospection")
+
+
+@prospection_app.command(
+    "run",
+    help="Run scheduled prospection ticks for saved agents with prospection enabled.",
+)
+def prospection_run(
     poll_interval: int = typer.Option(30, "--poll-interval"),
-    once: bool = typer.Option(False, "--once", help="Scan what is due, then exit."),
+    once: bool = typer.Option(False, "--once", help="Run what is due, then exit."),
     agent: Optional[List[str]] = typer.Option(
         None, "--agent", help="Only this agent ID (repeatable)."
     ),
 ):
-    from .operations import run_proactive
+    from .operations import run_prospection
 
-    ok = run_proactive(poll_interval=poll_interval, once=once, agent_ids=agent)
+    ok = run_prospection(poll_interval=poll_interval, once=once, agent_ids=agent)
+    raise typer.Exit(0 if ok else 1)
+
+
+proactive_app = typer.Typer(help="Alias for `memorizz prospection`.", hidden=True)
+app.add_typer(proactive_app, name="proactive", hidden=True)
+
+
+@proactive_app.command("run", help="Alias for `memorizz prospection run`.")
+def proactive_run(
+    poll_interval: int = typer.Option(30, "--poll-interval"),
+    once: bool = typer.Option(False, "--once", help="Run what is due, then exit."),
+    agent: Optional[List[str]] = typer.Option(
+        None, "--agent", help="Only this agent ID (repeatable)."
+    ),
+):
+    from .operations import run_prospection
+
+    ok = run_prospection(poll_interval=poll_interval, once=once, agent_ids=agent)
     raise typer.Exit(0 if ok else 1)
 
 

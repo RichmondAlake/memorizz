@@ -51,6 +51,7 @@ stateless agent.
 | Chat with and administer agents in a terminal | [CLI guide](getting-started/cli.md) |
 | Configure and inspect agents in a browser | [Local UI guide](getting-started/local-ui.md) |
 | Let an MCP host operate Memorizz | [Memorizz MCP server](guides/mcp-server.md) |
+| Connect Notion, Gmail, GitHub, LinkedIn or X once and share it across agents | [Connectors](guides/connectors.md) |
 | Give an agent access to Notion, Calendar, or another MCP server | [MCP connectivity](guides/mcp-connectivity.md) |
 | Let an agent open, read, and operate the apps on a Mac | [Desktop control (computer use)](desktop-control/index.md) |
 | Run Codex, Claude Code, OpenHands, or MemAgent behind one control plane | [Memory-first MetaHarness](guides/meta-harness.md) |
@@ -95,8 +96,9 @@ trust boundaries.
   every change quoted and undoable.
 - Start [timers](guides/automations.md#timers) that count down live in the CLI
   and the chat.
-- Make an agent [proactive](guides/proactive-agents.md): it suggests a next
-  step, and at higher levels takes it, under each tool's approval rules.
+- Turn on [proactive mode](guides/prospection.md) (the prospection loop): the
+  agent proposes the likely next step from what it remembers, its tools and its
+  workflows, citing its sources, and at higher levels takes steps it can undo.
 - Choose a [memory provider](memory-providers/filesystem.md) and follow the
   [multi-tenant contract](guides/multi-tenant.md).
 - Control token use with [context efficiency, semantic caching, and compaction](guides/context-efficiency.md).

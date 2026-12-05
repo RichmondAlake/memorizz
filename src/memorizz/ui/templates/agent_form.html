@@ -86,7 +86,7 @@
             <p><strong>Using the <span data-template-title></span> template.</strong> Review the fields below, then save the agent.</p>
             <button type="button" class="btn btn-sm" data-clear-template>Start blank</button>
         </div>
-        <p class="form-hint" data-template-connections hidden>Saving also attaches <span data-template-connection-list></span> over MCP; you then sign in to each one on MCP connections. Changes such as drafts or Notion edits wait for your approval.</p>
+        <p class="form-hint" data-template-connections hidden>Saving also attaches <span data-template-connection-list></span> over MCP; you then sign in to each one on Connectors, once for all your agents. Changes such as drafts or Notion edits wait for your approval.</p>
         <div data-template-google hidden>
             <p class="form-hint">Gmail and Google Calendar are Google Developer Previews and need a Google OAuth client (Web application) with the redirect URI <code data-callback-url>/api/mcp/oauth/callback</code>. Add it now or later with Edit on MCP connections. <a href="https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server" target="_blank" rel="noopener noreferrer">Google setup guide</a>.</p>
             <div class="form-grid">
@@ -601,6 +601,99 @@
                     </div>
                 </div>
             </details>
+            <details class="builder-subsection" id="prospection-settings" {% if prospection_enabled|default(false) %}open{% endif %}>
+                <summary>Prospection loop<span class="builder-subsection-desc">Simulate upcoming steps from memory, tools, and workflows into MemoryType.PROSPECTS</span></summary>
+                <div class="section-body">
+                    <input type="hidden" name="prospection_form" value="1">
+                    <p class="form-hint">Off by default. When enabled, a background loop recombines stored memories with this agent's tools and saved workflows, persists prospects in <code>MemoryType.PROSPECTS</code>, pulls top-ranked prospects at turn boundaries, and gates actions deterministically by reversibility tier (Tier 0 read-only prep, Tier 1 reversible internal, Tier 2 always user confirmation).{% if agent_id %} <a href="/agents/{{ agent_id }}/prospection">Open full Prospection inspector ↗</a>{% endif %}</p>
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label for="prospection_level">Autonomy level</label>
+                            <select id="prospection_level" name="prospection_level">
+                                {% set chosen_prospection_level = prospection_level|default('off') %}
+                                <option value="off" {% if chosen_prospection_level == 'off' %}selected{% endif %}>Off (default)</option>
+                                <option value="low" {% if chosen_prospection_level == 'low' %}selected{% endif %}>Low — propose only (user decides everything)</option>
+                                <option value="medium" {% if chosen_prospection_level == 'medium' %}selected{% endif %}>Medium — auto-run Tier 0 read-only prep</option>
+                                <option value="high" {% if chosen_prospection_level == 'high' %}selected{% endif %}>High — auto-run Tier 0/1 reversible actions</option>
+                            </select>
+                            <p class="form-hint">Tier 2 outbound or destructive actions always require user confirmation regardless of level.</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="prospection_tick_mode">Tick mode</label>
+                            <select id="prospection_tick_mode" name="prospection_tick_mode">
+                                {% set chosen_tick_mode = prospection_tick_mode|default('event') %}
+                                <option value="event" {% if chosen_tick_mode == 'event' %}selected{% endif %}>Event (default — turn end, important writes, compaction)</option>
+                                <option value="clock" {% if chosen_tick_mode == 'clock' %}selected{% endif %}>Clock (fixed interval schedule)</option>
+                                <option value="async" {% if chosen_tick_mode == 'async' %}selected{% endif %}>Continuous async (change-watching worker)</option>
+                            </select>
+                            <p class="form-hint">Event mode scales compute with activity; clock runs on an interval; async watches for seed changes.</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="prospection_token_budget_per_day">Daily token budget</label>
+                            <input id="prospection_token_budget_per_day" type="number" min="0" step="1000" name="prospection_token_budget_per_day" value="{{ prospection_token_budget_per_day|default(50000) }}">
+                            <p class="form-hint">Maximum prospection tokens per UTC day (default: 50,000).</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="prospection_clock_interval_minutes">Clock interval (minutes)</label>
+                            <input id="prospection_clock_interval_minutes" type="number" min="1" step="1" name="prospection_clock_interval_minutes" value="{{ prospection_clock_interval_minutes|default(15) }}">
+                            <p class="form-hint">Minutes between scheduled ticks in clock or worker mode.</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="prospection_min_score">Minimum score threshold</label>
+                            <input id="prospection_min_score" type="number" min="0" max="1" step="0.05" name="prospection_min_score" value="{{ prospection_min_score|default(0.4) }}">
+                            <p class="form-hint">Prospects scoring below this threshold are discarded (0.0–1.0).</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="prospection_top_k_to_main_thread">Top-k pulled into main thread</label>
+                            <input id="prospection_top_k_to_main_thread" type="number" min="0" max="10" step="1" name="prospection_top_k_to_main_thread" value="{{ prospection_top_k_to_main_thread|default(3) }}">
+                            <p class="form-hint">Maximum valid prospects injected ephemerally at turn boundaries (default: 3).</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="prospection_default_expiry_hours">Default expiry (hours)</label>
+                            <input id="prospection_default_expiry_hours" type="number" min="1" step="1" name="prospection_default_expiry_hours" value="{{ prospection_default_expiry_hours|default(72) }}">
+                            <p class="form-hint">Expired prospects stay in the trace for metrics but are never surfaced.</p>
+                        </div>
+                    </div>
+                    <div class="form-grid">
+                        <div class="form-group checkbox-group">
+                            <label>
+                                <input type="checkbox" id="prospection_surface_to_main_thread" name="prospection_surface_to_main_thread" value="on" {% if prospection_surface_to_main_thread|default(true) %}checked{% endif %}>
+                                Surface top-k prospects at main-thread turn boundaries
+                            </label>
+                        </div>
+                        <div class="form-group checkbox-group">
+                            <label>
+                                <input type="checkbox" id="prospection_adaptive_budget" name="prospection_adaptive_budget" value="on" {% if prospection_adaptive_budget|default(true) %}checked{% endif %}>
+                                Adaptive budget (scale from useful / not-useful outcomes)
+                            </label>
+                        </div>
+                        <div class="form-group checkbox-group">
+                            <label>
+                                <input type="checkbox" id="prospection_shadow" name="prospection_shadow" value="on" {% if prospection_shadow|default(false) %}checked{% endif %}>
+                                Shadow mode (simulate &amp; log without surfacing or executing)
+                            </label>
+                        </div>
+                        <div class="form-group checkbox-group">
+                            <label>
+                                <input type="checkbox" id="prospection_scan" name="prospection_scan" value="on" {% if prospection_scan|default(false) %}checked{% endif %}>
+                                Scan declared read-only external tools
+                            </label>
+                        </div>
+                        <div class="form-group checkbox-group">
+                            <label>
+                                <input type="checkbox" id="prospection_allow_external_actions" name="prospection_allow_external_actions" value="on" {% if prospection_allow_external_actions|default(false) %}checked{% endif %}>
+                                Allow externally triggered actions without extra prompt
+                            </label>
+                        </div>
+                        <div class="form-group checkbox-group">
+                            <label>
+                                <input type="checkbox" id="prospection_predict" name="prospection_predict" value="on" {% if prospection_predict|default(false) %}checked{% endif %}>
+                                Habit prediction (experimental)
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </details>
             <script>
                 (function() {
                     var presetSelect = document.getElementById('persona_preset_select');
@@ -959,7 +1052,7 @@
                 </script>
             </div>
             </div>
-            <p class="form-hint">MCP servers such as Notion, Gmail, Google Calendar and GitHub are attached on <a href="/mcp{% if agent_id %}?agent_id={{ agent_id|urlencode }}{% endif %}">MCP connections</a>{% if not is_edit %} once the agent is saved{% endif %}. Every change they make waits for approval.</p>
+            <p class="form-hint">Services such as Notion, Gmail, GitHub, LinkedIn and X are connected once on <a href="/connectors{% if agent_id %}?agent_id={{ agent_id|urlencode }}{% endif %}">Connectors</a> and switched on per agent{% if not is_edit %} once the agent is saved{% endif %}. Every change they make waits for approval.</p>
             {% if agent_tools %}
             <details class="builder-subsection">
                 <summary>Registered tools <span class="summary-count">{{ agent_tools|length }}</span></summary>

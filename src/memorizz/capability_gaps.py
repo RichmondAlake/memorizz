@@ -148,9 +148,12 @@ INTERNET_PROVIDERS = (
 
 
 def _server_provides(server: Dict[str, Any], capability: Capability) -> bool:
-    preset = catalog.PRESETS.get(capability.preset or "") if capability.preset else None
-    url = str(server.get("url") or "").rstrip("/")
-    if preset and url == preset["url"]:
+    found = catalog.preset_for(server)
+    if (
+        capability.preset
+        and found
+        and found[0] == catalog.preset_key(capability.preset)
+    ):
         return True
     haystack = " ".join(
         str(server.get(key) or "") for key in ("name", "url", "command")
@@ -162,10 +165,9 @@ def _server_provides(server: Dict[str, Any], capability: Capability) -> bool:
 def _service_name(server: Dict[str, Any]) -> str:
     """What a person calls the app behind a server: "Notion" for the Notion
     preset, else the server's own name."""
-    url = str(server.get("url") or "").rstrip("/")
-    for preset in catalog.PRESETS.values():
-        if url and url == str(preset.get("url") or "").rstrip("/"):
-            return str(preset["title"])
+    found = catalog.preset_for(server)
+    if found:
+        return str(found[1]["title"])
     return str(server.get("name") or "the server")
 
 
@@ -227,16 +229,17 @@ def capability_state(
             row.update(
                 status="needs_sign_in", via=str(server.get("name")), service=service
             )
-            row["offers"].append(
-                {
-                    "kind": "mcp_sign_in",
-                    "server": str(server.get("name")),
-                    "title": f"Sign in to {service}",
-                    "needs_client": auth.get("type") == "oauth"
-                    and not auth.get("client_id")
-                    and _preset_needs_client(server),
-                }
-            )
+            offer = {
+                "kind": "mcp_sign_in",
+                "server": str(server.get("name")),
+                "title": f"Sign in to {service}",
+                "needs_client": auth.get("type") == "oauth"
+                and not auth.get("client_id")
+                and _preset_needs_client(server),
+            }
+            if server.get("connector"):
+                offer["connector"] = str(server["connector"])
+            row["offers"].append(offer)
         if row["status"] == "missing":
             row["offers"] = _offers(capability, env)
         rows.append(row)
@@ -244,11 +247,8 @@ def capability_state(
 
 
 def _preset_needs_client(server: Dict[str, Any]) -> bool:
-    url = str(server.get("url") or "").rstrip("/")
-    return any(
-        preset["needs_client"] and preset["url"] == url
-        for preset in catalog.PRESETS.values()
-    )
+    found = catalog.preset_for(server)
+    return bool(found and found[1]["needs_client"])
 
 
 def _offers(capability: Capability, env: Any) -> List[Dict[str, Any]]:

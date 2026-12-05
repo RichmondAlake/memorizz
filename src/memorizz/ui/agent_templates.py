@@ -213,7 +213,10 @@ def _card(template: AgentTemplate) -> Dict[str, Any]:
     for key in template.mcp_presets:
         preset = catalog.PRESETS[catalog.preset_key(key)]
         connections.append(preset["title"])
-        needs_google_client = needs_google_client or bool(preset["needs_client"])
+        needs_google_client = needs_google_client or (
+            bool(preset["needs_client"])
+            and preset.get("client") == "Google OAuth client"
+        )
     chips.extend(connections)
     internet = values.get("internet_provider")
     if isinstance(internet, (list, tuple)):

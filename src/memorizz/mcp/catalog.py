@@ -29,6 +29,11 @@ USER_AGENT = "Memorizz-MCP-Catalog/1.0"
 NOTION_URL = "https://mcp.notion.com/mcp"
 GOOGLE_CALENDAR_URL = "https://calendarmcp.googleapis.com/mcp/v1"
 GMAIL_URL = "https://gmailmcp.googleapis.com/mcp/v1"
+GOOGLE_DRIVE_URL = "https://drivemcp.googleapis.com/mcp/v1"
+GITHUB_URL = "https://api.githubcopilot.com/mcp/"
+LINEAR_URL = "https://mcp.linear.app/mcp"
+SENTRY_URL = "https://mcp.sentry.dev/mcp"
+X_URL = "https://api.x.com/mcp"
 GOOGLE_CALENDAR_SCOPES = [
     "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
     "https://www.googleapis.com/auth/calendar.events.freebusy",
@@ -38,45 +43,175 @@ GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
 ]
+GOOGLE_DRIVE_SCOPES = [
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/drive.file",
+]
+X_SCOPES = ["tweet.read", "tweet.write", "users.read", "offline.access"]
+LINKEDIN_SCOPES = ["openid", "profile", "email", "w_member_social"]
 
+_GOOGLE_CLIENT = "Google OAuth client"
+
+# Ready-made connectors. Each signs in one of three ways:
+# - "oauth" with no client: the server registers MemoRizz itself (Notion).
+# - "oauth" with ``needs_client``: you create an app with the service and give
+#   MemoRizz its client ID (and secret) once; ``client`` names that app.
+# - "bearer": you paste a token the service issues (``token`` says which).
+# ``builtin`` connectors run in MemoRizz over the service's own API, for
+# services with no MCP server (LinkedIn).
 PRESETS: Dict[str, Dict[str, Any]] = {
     "notion": {
         "title": "Notion",
+        "category": "Productivity",
         "description": "Search, read and update pages and databases in your Notion workspace.",
         "url": NOTION_URL,
+        "auth": "oauth",
         "scopes": [],
         "needs_client": False,
         "setup": "Sign in with Notion. No OAuth client is needed.",
         "docs": "https://developers.notion.com/guides/mcp/get-started-with-mcp",
     },
+    "gmail": {
+        "title": "Gmail",
+        "category": "Productivity",
+        "description": "Search and read threads, manage labels and create drafts. It cannot send mail.",
+        "url": GMAIL_URL,
+        "auth": "oauth",
+        "scopes": GMAIL_SCOPES,
+        "needs_client": True,
+        "client": _GOOGLE_CLIENT,
+        "client_secret": "required",
+        "setup": (
+            "Google Developer Preview. Enable gmail.googleapis.com and "
+            "gmailmcp.googleapis.com, then create a Web OAuth client with this "
+            "app's redirect URI. One client can serve Gmail, Calendar and Drive."
+        ),
+        "docs": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
+    },
     "google-calendar": {
         "name": "calendar",
         "title": "Google Calendar",
+        "category": "Productivity",
         "description": "List calendars, read events and check free/busy times (read-only scopes).",
         "url": GOOGLE_CALENDAR_URL,
+        "auth": "oauth",
         "scopes": GOOGLE_CALENDAR_SCOPES,
         "needs_client": True,
+        "client": _GOOGLE_CLIENT,
+        "client_secret": "required",
         "setup": (
             "Google Developer Preview. Enable the Calendar API and its MCP "
             "server, then create a Web OAuth client with this app's redirect URI."
         ),
         "docs": "https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server",
     },
-    "gmail": {
-        "title": "Gmail",
-        "description": "Search and read threads, manage labels and create drafts. It cannot send mail.",
-        "url": GMAIL_URL,
-        "scopes": GMAIL_SCOPES,
+    "google-drive": {
+        "name": "drive",
+        "title": "Google Drive",
+        "category": "Productivity",
+        "description": "Search and read files in your Drive, and the files the agent creates (read-only, plus its own files).",
+        "url": GOOGLE_DRIVE_URL,
+        "auth": "oauth",
+        "scopes": GOOGLE_DRIVE_SCOPES,
         "needs_client": True,
+        "client": _GOOGLE_CLIENT,
+        "client_secret": "required",
         "setup": (
-            "Google Developer Preview. Enable gmail.googleapis.com and "
-            "gmailmcp.googleapis.com, then create a Web OAuth client with this "
-            "app's redirect URI. One client can serve Gmail and Calendar."
+            "Enable the Google Drive API and the Drive MCP API, then create a "
+            "Web OAuth client (tick 'Use this client for an AI-powered agent' "
+            "if asked) with this app's redirect URI. With an External consent "
+            "screen, add yourself as a test user."
         ),
-        "docs": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
+        "docs": "https://developers.google.com/workspace/drive/api/guides/configure-mcp-server",
+    },
+    "github": {
+        "title": "GitHub",
+        "category": "Developer",
+        "description": "Repositories, issues, pull requests, code search and Actions on GitHub.com.",
+        "url": GITHUB_URL,
+        "auth": "bearer",
+        "scopes": [],
+        "needs_client": False,
+        "token": "GitHub personal access token",
+        "setup": (
+            "GitHub's MCP server doesn't let apps register themselves, so it "
+            "signs in with a personal access token. Create a fine-grained "
+            "token at github.com/settings/personal-access-tokens with the "
+            "repositories and permissions the agent may use, and paste it here."
+        ),
+        "docs": "https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md",
+    },
+    "linear": {
+        "title": "Linear",
+        "category": "Developer",
+        "description": "Find, create and update Linear issues, projects and comments.",
+        "url": LINEAR_URL,
+        "auth": "oauth",
+        "scopes": [],
+        "needs_client": False,
+        "setup": "Sign in with Linear. No OAuth client is needed.",
+        "docs": "https://linear.app/docs/mcp",
+    },
+    "sentry": {
+        "title": "Sentry",
+        "category": "Developer",
+        "description": "Look up Sentry issues, events, releases and projects.",
+        "url": SENTRY_URL,
+        "auth": "oauth",
+        "scopes": [],
+        "needs_client": False,
+        "setup": "Sign in with Sentry. No OAuth client is needed.",
+        "docs": "https://mcp.sentry.dev/",
+    },
+    "x": {
+        "title": "X",
+        "category": "Social",
+        "description": "Read and search posts, look up users and post on X, with X's official MCP server.",
+        "url": X_URL,
+        "auth": "oauth",
+        "scopes": X_SCOPES,
+        "needs_client": True,
+        "client": "X app",
+        "client_secret": "optional",
+        # X takes a confidential client's secret in a Basic header only.
+        "secret_auth_method": "client_secret_basic",
+        "setup": (
+            "In the X Developer Console, create an app on Pay-per-use and "
+            "Production (otherwise X answers client-not-enrolled). Turn on "
+            "OAuth 2.0 user authentication as a Native App, which needs no "
+            "secret, and add this app's redirect URI as a callback. X charges "
+            "API credits for reads and posts."
+        ),
+        "docs": "https://docs.x.com/tools/mcp",
+    },
+    "linkedin": {
+        "title": "LinkedIn",
+        "category": "Social",
+        "description": "Post on your LinkedIn feed and read your own profile. LinkedIn gives apps no access to the feed or messages.",
+        "url": None,
+        "builtin": "linkedin",
+        "auth": "oauth",
+        "scopes": LINKEDIN_SCOPES,
+        "needs_client": True,
+        "client": "LinkedIn app",
+        "client_secret": "required",
+        "setup": (
+            "Create an app at linkedin.com/developers/apps (LinkedIn asks for a "
+            "LinkedIn Page to attach it to). On its Products tab add Sign In "
+            "with LinkedIn using OpenID Connect and Share on LinkedIn; on its "
+            "Auth tab add this app's redirect URI. LinkedIn sign-ins last 60 "
+            "days with no refresh, so you sign in again every two months."
+        ),
+        "docs": "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin",
     },
 }
-PRESET_ALIASES = {"calendar": "google-calendar", "google": "google-calendar"}
+PRESET_ALIASES = {
+    "calendar": "google-calendar",
+    "google": "google-calendar",
+    "drive": "google-drive",
+    "gdrive": "google-drive",
+    "twitter": "x",
+}
 
 _PLACEHOLDER = re.compile(r"\{([A-Za-z0-9_.-]+)\}")
 _RUNNERS = {"npm": "npx", "pypi": "uvx", "oci": "docker"}
@@ -93,6 +228,27 @@ def preset_key(value: str) -> str:
     return key
 
 
+def preset_name(key: str) -> str:
+    """The connector (and server) name a preset is saved under."""
+    key = preset_key(key)
+    return str(PRESETS[key].get("name") or key)
+
+
+def preset_for(server: Dict[str, Any]) -> Optional[Tuple[str, Dict[str, Any]]]:
+    """``(key, preset)`` for the preset a server configuration was made from."""
+    named = str((server or {}).get("preset") or "")
+    if named in PRESETS:
+        return named, PRESETS[named]
+    url = str((server or {}).get("url") or "").rstrip("/")
+    builtin = str((server or {}).get("builtin") or "")
+    for key, preset in PRESETS.items():
+        if builtin and preset.get("builtin") == builtin:
+            return key, preset
+        if url and url == str(preset.get("url") or "").rstrip("/"):
+            return key, preset
+    return None
+
+
 def preset_config(
     key: str,
     *,
@@ -100,26 +256,41 @@ def preset_config(
     redirect_uri: Optional[str] = None,
     client_id: Optional[str] = None,
     client_secret: Optional[str] = None,
+    token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """A server configuration for a built-in preset, ready for ``upsert_server``."""
+    """A server configuration for a built-in preset, ready for ``upsert_server``.
+
+    It names its connector, so attaching it to an agent connects the service
+    for the whole account (or reuses the connection already there).
+    """
     key = preset_key(key)
     preset = PRESETS[key]
-    auth: Dict[str, Any] = {
-        "type": "oauth",
-        "redirect_uri": redirect_uri or DEFAULT_REDIRECT_URI,
-        "scopes": list(preset["scopes"]),
-    }
-    if client_id:
-        auth["client_id"] = client_id
-    if client_secret:
-        auth["client_secret"] = client_secret
-    return {
-        "name": name or preset.get("name") or key,
-        "transport": "streamable_http",
-        "url": preset["url"],
+    server_name = name or preset_name(key)
+    auth: Dict[str, Any] = {"type": preset.get("auth") or "oauth"}
+    if auth["type"] == "oauth":
+        auth["redirect_uri"] = redirect_uri or DEFAULT_REDIRECT_URI
+        auth["scopes"] = list(preset["scopes"])
+        if client_id:
+            auth["client_id"] = client_id
+        if client_secret:
+            auth["client_secret"] = client_secret
+            if preset.get("secret_auth_method"):
+                auth["token_endpoint_auth_method"] = preset["secret_auth_method"]
+    elif token:
+        auth["token"] = token
+    config: Dict[str, Any] = {
+        "name": server_name,
+        "connector": server_name,
+        "title": preset["title"],
+        "preset": key,
         "require_approval": True,
         "auth": auth,
     }
+    if preset.get("builtin"):
+        config.update({"transport": "builtin", "builtin": preset["builtin"]})
+    else:
+        config.update({"transport": "streamable_http", "url": preset["url"]})
+    return config
 
 
 def presets(query: str = "") -> List[Dict[str, Any]]:
@@ -127,7 +298,10 @@ def presets(query: str = "") -> List[Dict[str, Any]]:
     needle = str(query or "").strip().lower()
     rows = []
     for key, preset in PRESETS.items():
-        haystack = f"{key} {preset['title']} {preset['description']}".lower()
+        haystack = (
+            f"{key} {preset['title']} {preset['description']} "
+            f"{preset.get('category', '')}"
+        ).lower()
         if needle and not all(word in haystack for word in needle.split()):
             continue
         rows.append(
@@ -135,10 +309,16 @@ def presets(query: str = "") -> List[Dict[str, Any]]:
                 "key": key,
                 "name": preset.get("name") or key,
                 "title": preset["title"],
+                "category": preset.get("category") or "Other",
                 "description": preset["description"],
-                "url": preset["url"],
+                "url": preset.get("url"),
+                "builtin": preset.get("builtin"),
+                "auth": preset.get("auth") or "oauth",
                 "scopes": list(preset["scopes"]),
                 "needs_client": preset["needs_client"],
+                "client": preset.get("client"),
+                "client_secret": preset.get("client_secret") or "none",
+                "token": preset.get("token"),
                 "setup": preset["setup"],
                 "docs": preset["docs"],
             }
@@ -461,10 +641,15 @@ def detect_remote_auth(url: str, *, timeout: float = 6.0) -> str:
 __all__ = [
     "GMAIL_SCOPES",
     "GOOGLE_CALENDAR_SCOPES",
+    "GOOGLE_DRIVE_SCOPES",
+    "LINKEDIN_SCOPES",
     "PRESETS",
+    "X_SCOPES",
     "detect_remote_auth",
     "preset_config",
+    "preset_for",
     "preset_key",
+    "preset_name",
     "presets",
     "registry_entry",
     "search_registry",

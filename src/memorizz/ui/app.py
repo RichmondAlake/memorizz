@@ -62,6 +62,7 @@ from .routers.comparisons import router as comparisons_router
 from .routers.comparisons import stop_comparison_workers
 from .routers.connected_apps import connected_apps_context
 from .routers.connected_apps import router as connected_apps_router
+from .routers.connectors import router as connectors_router
 from .routers.continual_learning import router as continual_learning_router
 from .routers.evalground import router as evalground_router
 from .routers.evalground import stop_active_eval_run_processes
@@ -1214,7 +1215,9 @@ def create_app(
 
     app.include_router(timers_router)
     from .routers.proactive import router as proactive_router
+    from .routers.prospection import router as prospection_router
 
+    app.include_router(prospection_router)
     app.include_router(proactive_router)
     from .routers.exa import router as exa_router
 
@@ -1253,6 +1256,7 @@ def create_app(
     app.include_router(capabilities_router)
     app.include_router(memory_pages_router)
     app.include_router(memory_transfer_router)
+    app.include_router(connectors_router)
     app.include_router(mcp_router)
     app.include_router(connected_apps_router)
     app.include_router(vercel_skills_router)

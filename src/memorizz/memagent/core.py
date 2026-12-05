@@ -614,6 +614,7 @@ class MemAgent:
         harness_config: Optional[Dict[str, Any]] = None,
         skill_paths: Optional[List[str]] = None,
         mcp_servers: Optional[List[Dict[str, Any]]] = None,
+        connectors: Optional[List[Union[str, Dict[str, Any]]]] = None,
         automations_enabled: bool = True,
         default_timezone: Optional[str] = None,
         self_aware: bool = False,
@@ -648,6 +649,7 @@ class MemAgent:
         background_llm_config: Optional[Dict[str, Any]] = None,
         memory_consolidation: Optional[Union[bool, Dict[str, Any]]] = None,
         persona_learning: Optional[Union[bool, Dict[str, Any]]] = None,
+        prospection: Any = False,
         proactive: Any = None,
         memory_routing: Optional[Union[bool, str, Dict[str, Any]]] = None,
         reranker: Any = None,
@@ -854,9 +856,17 @@ class MemAgent:
         # only its secret-free public configuration is persisted on the agent.
         from ..mcp import MCPClientManager
 
+        servers = list(mcp_servers or [])
+        if connectors:
+            # Connectors are services connected once for the account (UI's
+            # Connectors page, `memorizz connectors add`); naming one switches
+            # it on for this agent with the shared sign-in.
+            from ..mcp import connectors as account_connectors
+
+            servers = account_connectors.with_connectors(servers, connectors)
         self.mcp_manager = MCPClientManager(
             owner_id=self.agent_id,
-            servers=mcp_servers or [],
+            servers=servers,
         )
         self.mcp_servers = self.mcp_manager.server_dicts()
         self.automations_enabled = bool(automations_enabled)
@@ -1054,12 +1064,17 @@ class MemAgent:
         from ..learning.persona_learning import PersonaLearningConfig
 
         self.persona_learning = PersonaLearningConfig.from_value(persona_learning)
-        from ..proactive.policy import ProactivePolicy
+        from ..prospection.policy import ProspectionPolicy
 
-        # Whether the agent offers next steps, and how freely it takes them:
-        # see ProactivePolicy. Off unless asked for.
-        self.proactive = ProactivePolicy.from_value(proactive)
-        self._proactive_engine: Any = None
+        # Background prospection loop (ProspectionPolicy). Off by default.
+        # ``proactive`` is accepted as a backwards-compatible alias.
+        _prospection_input = (
+            prospection
+            if prospection is not False
+            else (proactive if proactive is not None else False)
+        )
+        self.prospection = ProspectionPolicy.from_value(_prospection_input)
+        self._prospection_engine: Any = None
         from ..reranking import RerankerConfig
         from .memory_routing import MemoryRoutingConfig
 
@@ -2669,6 +2684,11 @@ class MemAgent:
                 )
                 self._record_memory_chars("personalization", sections[-1])
 
+        prospection_block = context.get("prospection_context")
+        if isinstance(prospection_block, str) and prospection_block.strip():
+            sections.append(prospection_block.strip())
+            self._record_memory_chars("prospection", sections[-1])
+
         summaries = context.get("summaries") or []
         # Summaries load by conversation or by agent; only this conversation's
         # compactions belong under "Earlier in this conversation".
@@ -4242,6 +4262,18 @@ class MemAgent:
             self._unregister_mcp_tools()
         return self
 
+    def with_connectors(self, *names: Union[str, Dict[str, Any]]):
+        """Switch account connectors on for this agent, keeping its other
+        MCP servers. ``agent.with_connectors("notion", "github")``."""
+        from ..mcp import connectors as account_connectors
+
+        choices: List[Any] = []
+        for item in names:
+            choices.extend(item if isinstance(item, (list, tuple)) else [item])
+        return self.with_mcp_servers(
+            account_connectors.with_connectors(self.mcp_manager.server_dicts(), choices)
+        )
+
     def with_entity_memory(
         self, enabled: bool = True, *, capture: Any = "keep", policy: Any = "keep"
     ):
@@ -5814,6 +5846,39 @@ class MemAgent:
             result.pop("entity_memory_retrieval", None)
         return result
 
+    def _attach_prospection_context(
+        self,
+        built_context: Dict[str, Any],
+        *,
+        memory_id: Optional[str],
+        thread_id: Optional[str],
+        user_id: Optional[str],
+    ) -> Dict[str, Any]:
+        """Pull top-k valid live prospects ephemerally at a main-thread turn boundary."""
+        policy = getattr(self, "prospection", None)
+        if (
+            policy is None
+            or not getattr(policy, "enabled", False)
+            or getattr(policy, "shadow", False)
+            or not getattr(policy, "surface_to_main_thread", True)
+        ):
+            return built_context
+        try:
+            pulled, block = self.prospection_engine.pull_for_main_thread(
+                memory_id=memory_id,
+                thread_id=thread_id,
+                user_id=user_id,
+            )
+        except Exception as exc:
+            logger.debug("Prospection boundary pull skipped: %s", exc)
+            return built_context
+        if not block:
+            return built_context
+        result = dict(built_context)
+        result["prospection_context"] = block
+        result["prospection_prospects"] = [p.to_dict() for p in pulled]
+        return result
+
     @staticmethod
     def _host_owns_entity_personalization(
         request_context: Optional[Dict[str, Any]],
@@ -7324,6 +7389,7 @@ class MemAgent:
         self._note_turn_for_consolidation(memory_id, user_id, thread_id)
         self._note_turn_for_persona_learning(memory_id, user_id)
         self._note_turn_for_routing(query, memory_id, user_id, thread_id)
+        self._note_turn_for_prospection(memory_id, user_id, thread_id)
         self._note_tools_offered()
 
     def run(
@@ -7491,14 +7557,14 @@ class MemAgent:
                 )
             finally:
                 self._retrieval_policy_override = previous_policy
-        from ..proactive.guard import CAREFUL as _PROACTIVE_CAREFUL
-        from ..proactive.guard import active_guard as _active_proactive_guard
+        from ..prospection.guard import CAREFUL as _PROSPECTION_CAREFUL
+        from ..prospection.guard import active_guard as _active_prospection_guard
 
         if (
             self.meta_harness is not None
             and self.meta_harness_mode == "runtime"
             and not (tool_context or {}).get("_memorizz_harness_native")
-            and (_active_proactive_guard() or {}).get("mode") != _PROACTIVE_CAREFUL
+            and (_active_prospection_guard() or {}).get("mode") != _PROSPECTION_CAREFUL
         ):
             result = self.run_on_harness(
                 query,
@@ -7576,6 +7642,12 @@ class MemAgent:
                 ),
             )
             built_context = self._attach_personalization_context(built_context, context)
+            built_context = self._attach_prospection_context(
+                built_context,
+                memory_id=memory_id,
+                thread_id=thread_id,
+                user_id=user_id,
+            )
             system_prompt = self._build_system_prompt()
             self._emit_memory_context_trace(built_context)
 
@@ -8546,37 +8618,48 @@ class MemAgent:
         query = str(checkpoint.get("query") or "")
         user_id = checkpoint.get("user_id")
 
-        def _settle_proactive_suggestion(
+        def _settle_prospection_prospect(
             status: str,
             *,
             result_text: Optional[str] = None,
             new_proposal_id: Optional[str] = None,
         ) -> None:
-            suggestion_id = str(checkpoint.get("proactive_suggestion") or "").strip()
-            if not suggestion_id:
+            prospect_id = str(
+                checkpoint.get("prospection_prospect_id")
+                or checkpoint.get("proactive_suggestion")
+                or ""
+            ).strip()
+            if not prospect_id:
                 return
             try:
-                from ..proactive.store import ProactiveStore, utcnow
+                from ..prospection.store import ProspectStore
 
-                pstore = ProactiveStore(
+                pstore = ProspectStore(
                     getattr(self, "memory_provider", None), self.agent_id, user_id
                 )
-
-                def _apply(data: Dict[str, Any]) -> None:
-                    for event in data["events"]:
-                        if event.get("id") == suggestion_id:
-                            event["status"] = status
-                            if new_proposal_id is not None:
-                                event["proposal_id"] = new_proposal_id
-                            if result_text is not None:
-                                event["result"] = str(result_text)[:4000]
-                            event["updated_at"] = utcnow()
-                            return
-
-                pstore.update(_apply)
+                changes: Dict[str, Any] = {"status": status}
+                if new_proposal_id is not None:
+                    changes["proposal_id"] = new_proposal_id
+                if result_text is not None:
+                    changes["result"] = str(result_text)[:4000]
+                if pstore.get_prospect(prospect_id) is not None:
+                    pstore.update_prospect(prospect_id, changes)
+                    if status == "rejected":
+                        prospect_obj = pstore.get_prospect(prospect_id)
+                        if prospect_obj is not None:
+                            pstore.record_feedback_signal(
+                                str(
+                                    (prospect_obj.seed or {}).get("kind")
+                                    or "commitment"
+                                ),
+                                "rejected",
+                                adaptive_budget=bool(
+                                    getattr(self.prospection, "adaptive_budget", True)
+                                ),
+                            )
             except Exception:
                 logger.debug(
-                    "Could not update proactive suggestion after approval resume",
+                    "Could not update prospect after approval resume",
                     exc_info=True,
                 )
 
@@ -8601,15 +8684,15 @@ class MemAgent:
                 note = f"Waiting for your approval to run {chained_tool}." + (
                     f" {chained_why}" if chained_why else ""
                 )
-                _settle_proactive_suggestion(
+                _settle_prospection_prospect(
                     "awaiting_approval",
                     result_text=note,
                     new_proposal_id=chained_id,
                 )
             elif decision == "approved" and response is not None:
-                _settle_proactive_suggestion("done", result_text=response)
+                _settle_prospection_prospect("executed", result_text=response)
             elif decision == "rejected":
-                _settle_proactive_suggestion("dismissed")
+                _settle_prospection_prospect("rejected")
             return ApprovalResumeResult(
                 proposal=proposal,
                 tool_result=tool_result,
@@ -8636,10 +8719,10 @@ class MemAgent:
         self._set_provider_cache_scope()
         from contextlib import nullcontext
 
-        from ..proactive.guard import CAREFUL, OPEN, acting
+        from ..prospection.guard import CAREFUL, OPEN, acting, prospection_pass
         from ..tool_context import reset_tool_context, set_tool_context
 
-        guard = checkpoint.get("proactive_guard")
+        guard = checkpoint.get("prospection_guard") or checkpoint.get("proactive_guard")
         guard_mode = (
             guard.get("mode")
             if isinstance(guard, dict) and guard.get("mode") in (CAREFUL, OPEN)
@@ -8651,13 +8734,18 @@ class MemAgent:
             else nullcontext()
         )
         resume_tc: Dict[str, Any] = {"user_id": user_id}
-        if checkpoint.get("proactive_suggestion"):
-            resume_tc["proactive_suggestion"] = checkpoint["proactive_suggestion"]
+        prospect_ckpt_id = checkpoint.get("prospection_prospect_id") or checkpoint.get(
+            "proactive_suggestion"
+        )
+        if prospect_ckpt_id:
+            resume_tc["prospection_prospect_id"] = prospect_ckpt_id
+            resume_tc["proactive_suggestion"] = prospect_ckpt_id
         if guard_mode == CAREFUL:
             resume_tc["_memorizz_skip_delegation"] = True
         tc_token = set_tool_context(resume_tc)
         try:
-            with guard_cm:
+            pass_cm = prospection_pass() if prospect_ckpt_id else nullcontext()
+            with pass_cm, guard_cm:
                 for iteration in range(self._get_tool_iteration_limit()):
                     response = self._generate_with_trace(
                         _to_jsonable(messages),
@@ -8847,14 +8935,14 @@ class MemAgent:
                 stacklevel=2,
             )
 
-        from ..proactive.guard import CAREFUL as _PROACTIVE_CAREFUL
-        from ..proactive.guard import active_guard as _active_proactive_guard
+        from ..prospection.guard import CAREFUL as _PROSPECTION_CAREFUL
+        from ..prospection.guard import active_guard as _active_prospection_guard
 
         if (
             self.meta_harness is not None
             and self.meta_harness_mode == "runtime"
             and not (tool_context or {}).get("_memorizz_harness_native")
-            and (_active_proactive_guard() or {}).get("mode") != _PROACTIVE_CAREFUL
+            and (_active_prospection_guard() or {}).get("mode") != _PROSPECTION_CAREFUL
         ):
             yield self.run(
                 query,
@@ -8969,6 +9057,12 @@ class MemAgent:
                 ),
             )
             built_context = self._attach_personalization_context(built_context, context)
+            built_context = self._attach_prospection_context(
+                built_context,
+                memory_id=memory_id,
+                thread_id=thread_id,
+                user_id=user_id,
+            )
             system_prompt = self._build_system_prompt()
             self._emit_memory_context_trace(built_context)
             if session:
@@ -10040,11 +10134,11 @@ class MemAgent:
                 )
             except Exception:
                 pass
-        from ..proactive.guard import active_guard, guarded_policy
+        from ..prospection.guard import active_guard, guarded_policy
 
         if active_guard() is not None:
-            # A step the agent took on its own: see proactive.guard for which
-            # calls wait for approval.
+            # A step the prospection loop took on its own: see prospection.guard
+            # for which calls wait for approval.
             value = guarded_policy(
                 tool_name,
                 value,
@@ -10489,11 +10583,14 @@ class MemAgent:
                     and policy.get("requires_approval")
                     and not self._approval_execution_active
                 ):
-                    from ..proactive.guard import active_guard as _active_guard
+                    from ..prospection.guard import active_guard as _active_guard
                     from ..tool_context import get_tool_context
 
-                    _proactive_guard = _active_guard()
+                    _prospection_guard = _active_guard()
                     _tc = get_tool_context() or {}
+                    _prospect_id = _tc.get("prospection_prospect_id") or _tc.get(
+                        "proactive_suggestion"
+                    )
                     checkpoint = {
                         "version": 1,
                         "query": query,
@@ -10523,10 +10620,14 @@ class MemAgent:
                             if workflow is not None
                             else None
                         ),
-                        "proactive_guard": (
-                            dict(_proactive_guard) if _proactive_guard else None
+                        "prospection_guard": (
+                            dict(_prospection_guard) if _prospection_guard else None
                         ),
-                        "proactive_suggestion": _tc.get("proactive_suggestion"),
+                        "proactive_guard": (
+                            dict(_prospection_guard) if _prospection_guard else None
+                        ),
+                        "prospection_prospect_id": _prospect_id,
+                        "proactive_suggestion": _prospect_id,
                     }
                     if workflow is not None:
                         workflow.awaiting_approval = True
@@ -14224,6 +14325,12 @@ class MemAgent:
                 thread_id,
                 len(summary_ids or []),
             )
+            self._note_prospection_event(
+                "compaction",
+                memory_id=memory_id,
+                user_id=user_id,
+                thread_id=thread_id,
+            )
 
         self._submit_upkeep(
             self._compaction_key(memory_id, user_id, thread_id),
@@ -14901,37 +15008,77 @@ class MemAgent:
     # ------------------------------------------------------------------
 
     # ------------------------------------------------------------------
-    # Proactive: offering a next step, and taking it
+    # Prospection loop: background simulation and anticipation
     # ------------------------------------------------------------------
 
-    def with_proactive(self, level: Any = True, **settings: Any):
-        """Make the agent proactive; see :class:`~memorizz.proactive.ProactivePolicy`.
+    @property
+    def proactive(self) -> Any:
+        """Backwards-compatible alias for :attr:`prospection`."""
+        return self.prospection
 
-        ``level`` is ``True`` or ``"low"`` (suggest only), ``"medium"`` (also
-        carry out steps that change nothing), ``"high"`` (carry out steps with
-        any tool; a tool that needs approval still waits), ``"ultra"`` (high,
-        and predict steps from the user's habits; experimental), or ``False``
-        to turn it off. ``settings`` are the policy's other fields, such as
-        ``scan_tools``, ``daily_actions`` and ``predict``. Returns the agent.
+    @proactive.setter
+    def proactive(self, value: Any) -> None:
+        from ..prospection.policy import ProspectionPolicy
+
+        self.prospection = ProspectionPolicy.from_value(value)
+
+    def with_prospection(self, level: Any = True, **settings: Any):
+        """Configure the agent's prospection loop; see :class:`~memorizz.prospection.ProspectionPolicy`.
+
+        ``level`` is ``True`` or ``"low"`` (propose only), ``"medium"`` (also
+        auto-run Tier 0 read-only preparation), ``"high"`` (Tier 0/1 reversible
+        actions; Tier 2 always waits for user confirmation), ``"ultra"`` (high
+        plus habit prediction), or ``False`` to disable. ``settings`` are any
+        other :class:`ProspectionPolicy` fields (``tick_mode``, ``shadow``,
+        ``token_budget_per_day``, ``scan``, ``scan_tools``, etc.). Returns the agent.
         """
-        from ..proactive.policy import ProactivePolicy
+        from ..prospection.policy import ProspectionPolicy
 
-        policy = ProactivePolicy.from_value(level)
+        policy = ProspectionPolicy.from_value(level)
         if settings:
-            policy = ProactivePolicy.from_value({**policy.to_dict(), **settings})
-        self.proactive = policy
-        if not policy.enabled and self._proactive_engine is not None:
-            self._proactive_engine.stop()
+            policy = policy.with_settings(**settings)
+        self.prospection = policy
+        if not policy.enabled and self._prospection_engine is not None:
+            self._prospection_engine.stop()
         return self
+
+    def with_proactive(self, level: Any = True, **settings: Any):
+        """Backwards-compatible alias for :meth:`with_prospection`."""
+        return self.with_prospection(level, **settings)
+
+    @property
+    def prospection_engine(self) -> Any:
+        """The :class:`~memorizz.prospection.ProspectionEngine` of this agent."""
+        if self._prospection_engine is None:
+            from ..prospection.engine import ProspectionEngine
+
+            self._prospection_engine = ProspectionEngine(self)
+        return self._prospection_engine
 
     @property
     def proactive_engine(self) -> Any:
-        """The :class:`~memorizz.proactive.ProactiveEngine` of this agent."""
-        if self._proactive_engine is None:
-            from ..proactive.engine import ProactiveEngine
+        """Backwards-compatible alias for :attr:`prospection_engine`."""
+        return self.prospection_engine
 
-            self._proactive_engine = ProactiveEngine(self)
-        return self._proactive_engine
+    def prospect(
+        self,
+        activity: Any = None,
+        *,
+        memory_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        trigger: str = "event",
+        force: bool = False,
+    ) -> List[Any]:
+        """Run one prospection pass and return the resulting :class:`~memorizz.prospection.Prospect` list."""
+        return self.prospection_engine.prospect(
+            activity,
+            memory_id=memory_id,
+            thread_id=thread_id,
+            user_id=user_id,
+            trigger=trigger,
+            force=force,
+        )
 
     def suggest(
         self,
@@ -14943,23 +15090,32 @@ class MemAgent:
         trigger: str = "view",
         force: bool = False,
     ) -> List[Any]:
-        """Ask the agent whether it has a next step to offer.
-
-        ``activity`` is what the user is doing: a string, or a dict with
-        ``title``, ``text``, ``url`` and ``kind``. With none, the agent goes
-        by the conversation in ``memory_id`` (and ``thread_id``). Returns a
-        list of at most one :class:`~memorizz.proactive.Suggestion`; an empty
-        list means it stayed quiet, or was not due (see ``proactive_status``).
-        At ``medium`` and ``high`` the suggestion may already be carried out:
-        its ``status`` is then ``done`` or ``awaiting_approval``.
-        """
-        return self.proactive_engine.suggest(
+        """Backwards-compatible alias for :meth:`prospect`."""
+        return self.prospect(
             activity,
             memory_id=memory_id,
             thread_id=thread_id,
             user_id=user_id,
             trigger=trigger,
             force=force,
+        )
+
+    def prospects(
+        self,
+        *,
+        status: Optional[str] = None,
+        memory_id: Optional[str] = None,
+        include_expired: bool = True,
+        limit: int = 20,
+        user_id: Optional[str] = None,
+    ) -> List[Any]:
+        """List stored prospects for this agent, newest first."""
+        return self.prospection_engine.list(
+            status=status,
+            memory_id=memory_id,
+            include_expired=include_expired,
+            limit=limit,
+            user_id=user_id,
         )
 
     def suggestions(
@@ -14969,8 +15125,26 @@ class MemAgent:
         limit: int = 20,
         user_id: Optional[str] = None,
     ) -> List[Any]:
-        """Suggestions this agent has made, newest first."""
-        return self.proactive_engine.list(status=status, limit=limit, user_id=user_id)
+        """Backwards-compatible alias for :meth:`prospects`."""
+        return self.prospects(status=status, limit=limit, user_id=user_id)
+
+    def accept_prospect(
+        self,
+        prospect_id: str,
+        *,
+        run: bool = True,
+        user_id: Optional[str] = None,
+        memory_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
+    ) -> Any:
+        """Accept a prospect; with ``run=True`` the agent carries it out."""
+        return self.prospection_engine.accept(
+            prospect_id,
+            run=run,
+            user_id=user_id,
+            memory_id=memory_id,
+            thread_id=thread_id,
+        )
 
     def accept_suggestion(
         self,
@@ -14981,8 +15155,8 @@ class MemAgent:
         memory_id: Optional[str] = None,
         thread_id: Optional[str] = None,
     ) -> Any:
-        """Say yes to a suggestion; the agent carries it out as a turn."""
-        return self.proactive_engine.accept(
+        """Backwards-compatible alias for :meth:`accept_prospect`."""
+        return self.accept_prospect(
             suggestion_id,
             run=run,
             user_id=user_id,
@@ -14990,25 +15164,81 @@ class MemAgent:
             thread_id=thread_id,
         )
 
+    def dismiss_prospect(self, prospect_id: str, user_id: Optional[str] = None) -> Any:
+        """Reject a prospect so it is not proposed again."""
+        return self.prospection_engine.dismiss(prospect_id, user_id=user_id)
+
     def dismiss_suggestion(
         self, suggestion_id: str, user_id: Optional[str] = None
     ) -> Any:
-        """Say no to a suggestion; it is not offered again."""
-        return self.proactive_engine.dismiss(suggestion_id, user_id=user_id)
+        """Backwards-compatible alias for :meth:`dismiss_prospect`."""
+        return self.dismiss_prospect(suggestion_id, user_id=user_id)
+
+    def defer_prospect(
+        self,
+        prospect_id: str,
+        *,
+        hours: Optional[int] = None,
+        user_id: Optional[str] = None,
+    ) -> Any:
+        """Defer a prospect for later, optionally extending its expiry."""
+        return self.prospection_engine.defer(prospect_id, hours=hours, user_id=user_id)
+
+    def record_prospect_outcome(
+        self,
+        prospect_id: str,
+        outcome: str,
+        *,
+        user_id: Optional[str] = None,
+    ) -> Any:
+        """Record ``useful``, ``not_useful``, or ``situation_did_not_occur`` on a prospect."""
+        return self.prospection_engine.record_outcome(
+            prospect_id, outcome, user_id=user_id
+        )
+
+    def snooze_prospection(
+        self, seconds: Optional[int] = None, user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Pause prospection passes for ``seconds`` (0 wakes immediately)."""
+        return self.prospection_engine.snooze(seconds, user_id=user_id)
 
     def snooze_suggestions(
         self, seconds: Optional[int] = None, user_id: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Not now: no suggestions for ``seconds`` (an hour by default)."""
-        return self.proactive_engine.snooze(seconds, user_id=user_id)
+        """Backwards-compatible alias for :meth:`snooze_prospection`."""
+        return self.snooze_prospection(seconds, user_id=user_id)
+
+    def on_prospect(self, callback: Callable[[Any], None]) -> Callable[[], None]:
+        """Call ``callback`` whenever a prospect is created or updated."""
+        return self.prospection_engine.on_prospect(callback)
 
     def on_suggestion(self, callback: Callable[[Any], None]) -> Callable[[], None]:
-        """Call ``callback`` with each suggestion offered or carried out."""
-        return self.proactive_engine.on_suggestion(callback)
+        """Backwards-compatible alias for :meth:`on_prospect`."""
+        return self.on_prospect(callback)
+
+    def prospection_status(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        """Prospection settings, token budget usage, cooldown, snooze, and worker state."""
+        return self.prospection_engine.status(user_id)
 
     def proactive_status(self, user_id: Optional[str] = None) -> Dict[str, Any]:
-        """Level, today's allowance, snooze and what deciding has cost."""
-        return self.proactive_engine.status(user_id)
+        """Backwards-compatible alias for :meth:`prospection_status`."""
+        return self.prospection_status(user_id)
+
+    def prospection_metrics(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        """Outcome trace metrics, acceptance/usefulness rates, and adapted seed weights."""
+        return self.prospection_engine.metrics(user_id)
+
+    def prospection_tick(
+        self,
+        *,
+        memory_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        """Run one scheduled prospection tick."""
+        return self.prospection_engine.tick(
+            memory_id=memory_id, user_id=user_id, force=force
+        )
 
     def proactive_tick(
         self,
@@ -15017,10 +15247,19 @@ class MemAgent:
         user_id: Optional[str] = None,
         force: bool = False,
     ) -> Dict[str, Any]:
-        """One scan with nobody asking; call it on any schedule. ``force``
-        scans now, whatever the schedule and the allowance say."""
-        return self.proactive_engine.tick(
-            memory_id=memory_id, user_id=user_id, force=force
+        """Backwards-compatible alias for :meth:`prospection_tick`."""
+        return self.prospection_tick(memory_id=memory_id, user_id=user_id, force=force)
+
+    def start_prospection(
+        self,
+        *,
+        interval: Optional[float] = None,
+        memory_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+    ) -> None:
+        """Start the background prospection worker (``clock`` or ``async`` mode)."""
+        self.prospection_engine.start(
+            interval=interval, memory_id=memory_id, user_id=user_id
         )
 
     def start_proactive(
@@ -15030,15 +15269,71 @@ class MemAgent:
         memory_id: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> None:
-        """Scan in the background of this process until ``stop_proactive``."""
-        self.proactive_engine.start(
-            interval=interval, memory_id=memory_id, user_id=user_id
-        )
+        """Backwards-compatible alias for :meth:`start_prospection`."""
+        self.start_prospection(interval=interval, memory_id=memory_id, user_id=user_id)
+
+    def stop_prospection(self) -> None:
+        """Stop any background prospection worker started on this agent."""
+        if self._prospection_engine is not None:
+            self._prospection_engine.stop()
 
     def stop_proactive(self) -> None:
-        """Stop the background scan started by ``start_proactive``."""
-        if self._proactive_engine is not None:
-            self._proactive_engine.stop()
+        """Backwards-compatible alias for :meth:`stop_prospection`."""
+        self.stop_prospection()
+
+    def note_prospection_event(
+        self,
+        trigger: str,
+        *,
+        memory_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        synchronous: bool = False,
+    ) -> bool:
+        """Trigger an event-driven prospection pass (e.g. ``session_end``, ``turn_end``)."""
+        if not getattr(getattr(self, "prospection", None), "enabled", False):
+            return False
+        return self.prospection_engine.note_event(
+            trigger,
+            memory_id=memory_id,
+            thread_id=thread_id,
+            user_id=user_id,
+            synchronous=synchronous,
+        )
+
+    def _note_turn_for_prospection(
+        self,
+        memory_id: Optional[str],
+        user_id: Optional[str],
+        thread_id: Optional[str],
+    ) -> None:
+        self._note_prospection_event(
+            "turn_end",
+            memory_id=memory_id,
+            user_id=user_id,
+            thread_id=thread_id,
+        )
+
+    def _note_prospection_event(
+        self,
+        trigger: str,
+        *,
+        memory_id: Optional[str],
+        user_id: Optional[str],
+        thread_id: Optional[str],
+    ) -> None:
+        policy = getattr(self, "prospection", None)
+        if policy is None or not getattr(policy, "enabled", False):
+            return
+        try:
+            self.prospection_engine.note_event(
+                trigger,
+                memory_id=memory_id,
+                thread_id=thread_id,
+                user_id=user_id,
+            )
+        except Exception:
+            logger.debug("Prospection event hook %s skipped", trigger, exc_info=True)
 
     def with_persona_learning(self, enabled: bool = True, **settings: Any):
         """Grow the persona from conversations and memories, off the turn.
@@ -16671,7 +16966,9 @@ class MemAgent:
                 if self.persona_learning.enabled
                 else None
             ),
-            "proactive": (self.proactive.to_dict() if self.proactive.enabled else None),
+            "prospection": (
+                self.prospection.to_dict() if self.prospection.enabled else None
+            ),
             "memory_routing": (
                 self.memory_routing.to_dict() if self.memory_routing.enabled else None
             ),
@@ -17135,6 +17432,13 @@ class MemAgent:
         user_id: Optional[str],
         thread_id: Optional[str],
     ) -> None:
+        if total >= 0.7 and memory_id:
+            self._note_prospection_event(
+                "memory_write_important",
+                memory_id=memory_id,
+                user_id=user_id,
+                thread_id=thread_id,
+            )
         enabled, threshold = self._reflection_settings()
         if not enabled or threshold <= 0.0 or total <= 0.0 or not memory_id:
             return
@@ -18425,6 +18729,9 @@ class MemAgent:
         ``keep_traces=True`` to keep the scope's trace records; providers
         retain their own fail-closed validation.
         """
+        self.stop_prospection()
+        if self._prospection_engine is not None:
+            self._prospection_engine.wait_for_background(timeout=1.0)
         self._close_voice_provider()
         self._close_observability_provider()
         report: Dict[str, Any] = {

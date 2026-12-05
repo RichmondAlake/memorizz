@@ -2,11 +2,11 @@
 # Licensed under the PolyForm Noncommercial License 1.0.0.
 # See LICENSE file in the project root for full license information.
 
-"""Connected apps: the cloud apps (Grok Bot, ChatGPT dots) that use this memory.
+"""Connected apps: the cloud apps (Claude, Grok Bot, ChatGPT dots) that use this memory.
 
-The Settings page lists them, disconnects them and makes the pairing code that
-approves the next one, as ``memorizz mcp apps list|revoke|pair`` do in a
-terminal. A pairing code is shown once and never logged; the store keeps
+The Connected apps page lists them, disconnects them and makes the pairing
+code that approves the next one, as ``memorizz mcp apps list|revoke|pair`` do
+in a terminal. It also shows how to run MemoRizz as an MCP server. A pairing code is shown once and never logged; the store keeps
 only its hash, and app tokens never leave it.
 """
 
@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from ...mcp_server.config import LOCAL_AGENTS_PRINCIPAL, READ_SCOPE, WRITE_SCOPE
@@ -75,7 +75,7 @@ def connected_apps() -> List[Dict[str, Any]]:
 
 
 def connected_apps_context() -> Dict[str, Any]:
-    """The Settings page's Connected apps section."""
+    """What the Connected apps page (and Settings' pointer) shows."""
     error = None
     try:
         apps = connected_apps()
@@ -98,6 +98,32 @@ def _require_writable() -> None:
         raise HTTPException(
             403, "This UI is read-only, so apps can't be approved or disconnected here."
         )
+
+
+@router.get("/connected-apps", response_class=HTMLResponse)
+async def connected_apps_page(request: Request):
+    from ..helpers import _build_agent_nav_items
+    from ..state import _state, templates
+
+    if not _state.get("provider"):
+        return RedirectResponse(url="/connect", status_code=302)
+    selected_agent = str(request.query_params.get("agent_id") or "").strip()
+    context = await run_in_threadpool(connected_apps_context)
+    return templates.TemplateResponse(
+        "connected_apps.html",
+        {
+            "request": request,
+            "provider_type": _state.get("provider_type"),
+            "connection_info": _state.get("connection_info"),
+            "agents_nav": _build_agent_nav_items(
+                active_agent_id=selected_agent or None
+            ),
+            "active_agent_id": selected_agent,
+            "active_page": "connected-apps",
+            "connected_apps": context,
+        },
+        headers=_NO_STORE,
+    )
 
 
 @router.get("/api/connected-apps")

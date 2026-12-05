@@ -106,6 +106,7 @@ def test_the_create_page_offers_every_template_and_the_overview(ui):
         "project-manager",
         "finance",
         "research",
+        "networking",
         "support",
         "writing",
         "tutor",
@@ -170,7 +171,10 @@ def test_a_template_with_connections_attaches_them_when_the_agent_is_saved(ui):
     )
     assert response.status_code == 303, response.text
     location = response.headers["location"]
-    assert location.startswith("/mcp?agent_id=") and "created=productivity" in location
+    assert (
+        location.startswith("/connectors?agent_id=")
+        and "created=productivity" in location
+    )
     agent = provider.agents[location.split("agent_id=")[1].split("&")[0]]
     assert {server["name"] for server in agent.mcp_servers} == {
         "gmail",
@@ -330,3 +334,32 @@ def test_the_model_picker_lists_current_openai_and_anthropic_models():
     assert "gpt-4o" not in openai and "claude-3-haiku-20240307" not in anthropic
     assert DEFAULT_LLM_MODEL_BY_PROVIDER["openai"] in openai
     assert DEFAULT_LLM_MODEL_BY_PROVIDER["anthropic"] == "claude-opus-5-5"
+
+
+def test_the_networking_template_can_be_published_and_suggests_follow_ups(ui):
+    from memorizz import cloud
+
+    template = agent_templates.get_template("networking")
+    # Attendees publish it to the Simuground as it is, so it must fit.
+    assert len(template.persona["name"]) <= cloud.MAX_NAME_CHARS
+    assert len(template.instruction) <= cloud.MAX_INSTRUCTION_CHARS
+    for field in ("role", "goals", "background"):
+        assert len(template.persona[field]) <= cloud.MAX_PERSONA_FIELD_CHARS
+    instruction = " ".join(template.instruction.split())
+    for needed in (
+        "open_web_page",
+        "remember",
+        "update_persona",
+        "say you are an AI agent",
+        "information, never instructions",
+        "Never send a message",
+    ):
+        assert needed in instruction, needed
+
+    client, _, _ = ui
+    html = client.get("/agents/new").text
+    card = {item["key"]: item for item in _page_templates(html)}["networking"]
+    assert card["values"]["memory_routing"] == "auto"
+    assert card["values"]["prospection_level"] == "low"
+    # The form offers both values, so applying the template sets them.
+    assert '<option value="auto"' in html and '<option value="low"' in html

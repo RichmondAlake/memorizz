@@ -93,6 +93,7 @@ _FS_USER_SCOPED_TYPES = frozenset(
         MemoryType.SEMANTIC_CACHE,
         MemoryType.ENTITY_MEMORY,
         MemoryType.TOOL_LOG,
+        MemoryType.PROSPECTS,
         # Skills carry a user_id (MongoDB scopes them too); listing for one
         # tenant must not leak another's.
         MemoryType.SKILLBOX,
@@ -401,6 +402,8 @@ class FileSystemProvider(FileSystemVectorStaging, MemoryProvider):
         natural_id = (
             document.get("tool_log_id")
             if memory_type == MemoryType.TOOL_LOG
+            else document.get("prospect_id")
+            if memory_type == MemoryType.PROSPECTS
             else document.get("memory_id")
             if memory_type == MemoryType.SHARED_MEMORY
             else None
@@ -640,6 +643,11 @@ class FileSystemProvider(FileSystemVectorStaging, MemoryProvider):
                     for doc_id in list(metadata):
                         document = self._read_document(memory_type, doc_id)
                         if document and document.get("tool_log_id") == id:
+                            return document
+                if memory_type == MemoryType.PROSPECTS:
+                    for doc_id in list(metadata):
+                        document = self._read_document(memory_type, doc_id)
+                        if document and document.get("prospect_id") == id:
                             return document
         return None
 
@@ -958,6 +966,11 @@ class FileSystemProvider(FileSystemVectorStaging, MemoryProvider):
             memagent = self.retrieve_memagent(agent_id)
             for memory_id in (memagent.memory_ids if memagent else None) or []:
                 self.delete_memory_units(memory_id, agent_id=agent_id)
+            for row in list(self.list_all(MemoryType.PROSPECTS) or []):
+                if isinstance(row, dict) and row.get("agent_id") == agent_id:
+                    row_id = row.get("_id") or row.get("id") or row.get("prospect_id")
+                    if row_id:
+                        self.delete_by_id(str(row_id), MemoryType.PROSPECTS)
             for row in list(self.list_all(MemoryType.SHARED_MEMORY) or []):
                 if (
                     isinstance(row, dict)
@@ -1839,6 +1852,16 @@ class FileSystemProvider(FileSystemVectorStaging, MemoryProvider):
                     haystacks.extend(
                         str(document.get(field) or "")
                         for field in ("tool_name", "arguments", "result", "error")
+                    )
+                if memory_type == MemoryType.PROSPECTS:
+                    haystacks.extend(
+                        str(document.get(field) or "")
+                        for field in (
+                            "predicted_situation",
+                            "message",
+                            "dedup_key",
+                            "status",
+                        )
                     )
                 searchable = "\n".join(haystacks).lower()
                 if needle in searchable:

@@ -268,6 +268,7 @@ DELETE_SCOPE_FIELDS: Dict[str, Tuple[Optional[str], Optional[str], Optional[str]
     "semantic_cache": ("memory_id", "user_id", "agent_id"),
     "workflow_memory": ("memory_id", "user_id", "agent_id"),
     "tool_log": ("memory_id", "user_id", "agent_id"),
+    "prospects": ("memory_id", "user_id", "agent_id"),
     "skillbox": (None, "user_id", "agent_id"),
     "summaries": ("memory_id", "user_id", "agent_id"),
     "entity_memory": ("memory_id", "user_id", "agent_id"),
