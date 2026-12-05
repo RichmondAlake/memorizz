@@ -50,8 +50,10 @@ TAXONOMY = {
     "summaries": "long_term.episodic",
     "semantic_cache": "short_term",
     "tool_log": "long_term.episodic",
-    "prospects": "prospection",
 }
+# Version 1 holds exactly the stores above. Prospects (MemoryType.PROSPECTS) are
+# predictions that expire, not memories, so archives leave them out; adding a
+# store here would make every earlier archive fail to import.
 # A credential name as the whole key or after "_"/"-" ("aws_secret_access_key").
 _SECRET = KeyMatcher(suffix=SENSITIVE_KEY_NAMES)
 _REFERENCES = {
@@ -426,6 +428,7 @@ class MemoryArchive:
             if memory_types is not None
             else set(MemoryType)
         )
+        selected = {kind for kind in selected if kind.value in TAXONOMY}
         # Agent configs are needed to resolve private delegate namespaces.
         kinds = selected | ({MemoryType.MEMAGENT} if agent_id else set())
         raw = {kind: self._rows(kind) for kind in kinds}

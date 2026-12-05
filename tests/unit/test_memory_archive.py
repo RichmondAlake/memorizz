@@ -400,3 +400,42 @@ def test_checksum_survives_browser_number_serialization(tmp_path):
         _canonical([1.0, -0.0, 1e-6, 1e-7, 1e20, 1e21])
         == b"[1,0,0.000001,1e-7,100000000000000000000,1e+21]"
     )
+
+
+def test_archives_written_before_prospects_still_import_and_prospects_stay_out(
+    tmp_path,
+):
+    # The documented example was exported by 0.17.x before MemoryType.PROSPECTS
+    # existed; version 1 must keep reading it, so the store list can't grow.
+    example = os.path.join(
+        os.path.dirname(__file__),
+        "..",
+        "..",
+        "docs",
+        "assets",
+        "examples",
+        "memory-archive-v1.memorizz.json",
+    )
+    archive = read_archive(example)
+    assert set(archive["stores"]) == set(TAXONOMY)
+    assert "prospects" not in TAXONOMY
+    target = provider(tmp_path / "target")
+    assert MemoryArchive(target).import_archive(archive)["ok"]
+
+    source = provider(tmp_path / "source")
+    root, *_ = populate(source)
+    source.store(
+        {
+            "prospect_id": "prospect-1",
+            "record_type": "prospect",
+            "agent_id": root,
+            "title": "A prediction, not a memory",
+            "source_memory_ids": ["knowledge_base:1"],
+        },
+        MemoryType.PROSPECTS,
+    )
+    exported = MemoryArchive(source).export(agent_id=root)
+    assert set(exported["stores"]) == set(TAXONOMY)
+    assert "A prediction, not a memory" not in json.dumps(exported)
+    everything = MemoryArchive(source).export(memory_types=["prospects", "personas"])
+    assert set(everything["stores"]) == set(TAXONOMY)

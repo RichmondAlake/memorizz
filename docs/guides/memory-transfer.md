@@ -154,7 +154,9 @@ The format is **MemoRizz Memory Archive v1**, identified by
 `"format": "memorizz.memory"` and `"version": 1`. See the
 [memory archive format reference](memory-archive-format.md) for the full
 structure, all 13 taxonomy stores, identity rules, checksum validation, and a
-complete downloadable example.
+complete downloadable example. Prospects (`MemoryType.PROSPECTS`, from the
+[prospection loop](prospection.md)) are predictions that expire, so archives
+leave them out.
 
 The packaged machine-readable schema is
 `memorizz/schemas/memory-archive-v1.schema.json`. The envelope contains:

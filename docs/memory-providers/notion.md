@@ -389,7 +389,7 @@ PYTHONPATH=src python examples/notion/live_demo.py \
 ```
 
 Unlike the disposable integration test, this leaves a **new** child demo area
-in Notion. It includes all 13 memory types, a readable verification overview,
+in Notion. It includes all 14 memory types, a readable verification overview,
 two streaming MemAgent turns, persisted traces and a direct Notion edit followed
 by synchronization. It verifies scoped CRUD, stale-read protection, restart
 persistence and the content-free filesystem vector store. Only synthetic test

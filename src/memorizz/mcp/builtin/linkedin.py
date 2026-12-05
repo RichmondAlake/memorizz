@@ -214,10 +214,21 @@ class LinkedInClient:
 def build(context: "BuiltinContext"):
     """The LinkedIn MCP server, bound to one connector's sign-in."""
     from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
+
+    from ..errors import MCPAuthorizationRequired
 
     client = LinkedInClient(context)
     server = MCPServer("linkedin", title="LinkedIn", instructions=INSTRUCTIONS)
+
+    async def answer(call, *args):
+        try:
+            return await asyncio.to_thread(call, *args)
+        except (LinkedInError, MCPAuthorizationRequired) as exc:
+            # Only a ToolError's text reaches the model: mcp 2.3 turns any
+            # other exception into a bare "Error executing tool <name>".
+            raise ToolError(str(exc)) from exc
 
     @server.tool(
         name="get_profile",
@@ -228,7 +239,7 @@ def build(context: "BuiltinContext"):
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
     )
     async def get_profile() -> Dict[str, Any]:
-        return await asyncio.to_thread(client.profile)
+        return await answer(client.profile)
 
     @server.tool(
         name="create_post",
@@ -248,13 +259,13 @@ def build(context: "BuiltinContext"):
     ) -> Dict[str, Any]:
         text = str(text or "").strip()
         if not text:
-            raise LinkedInError("The post text is empty.")
+            raise ToolError("The post text is empty.")
         if len(text) > MAX_POST_CHARACTERS:
-            raise LinkedInError(
+            raise ToolError(
                 f"The post is {len(text)} characters; LinkedIn allows "
                 f"{MAX_POST_CHARACTERS}. Shorten it."
             )
-        return await asyncio.to_thread(client.create_post, text, visibility)
+        return await answer(client.create_post, text, visibility)
 
     @server.tool(
         name="delete_post",
@@ -268,10 +279,10 @@ def build(context: "BuiltinContext"):
     async def delete_post(post_urn: str) -> Dict[str, Any]:
         post_urn = str(post_urn or "").strip()
         if not post_urn.startswith(("urn:li:share:", "urn:li:ugcPost:")):
-            raise LinkedInError(
+            raise ToolError(
                 "post_urn must look like urn:li:share:123 or urn:li:ugcPost:123."
             )
-        return await asyncio.to_thread(client.delete_post, post_urn)
+        return await answer(client.delete_post, post_urn)
 
     return server
 

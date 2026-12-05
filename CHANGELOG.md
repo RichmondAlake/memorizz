@@ -31,7 +31,8 @@
     Dismiss and Helpful / Not helpful.
   - Stored on local files, MongoDB, Oracle (a `prospects` table; existing
     schemas get it at start-up, or run `migrations/017_prospects_table.sql`)
-    and Notion.
+    and Notion. Memory archives leave prospects out, so archive version 1 and
+    its 13 stores are unchanged.
   - Guide: [Prospection Loop](docs/guides/prospection.md). Workshop notebook
     `examples/workshop/02_prospection_agent.ipynb` replaces
     `02_proactive_agent.ipynb`.

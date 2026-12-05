@@ -854,7 +854,10 @@ def test_memorizz_server_works_over_real_stdio_protocol(tmp_path, monkeypatch):
     archive = exported["archive"]
     assert archive["format"] == "memorizz.memory"
     assert archive["version"] == 1
-    assert len(archive["stores"]) == len(MemoryType)
+    # Archive version 1: every memory type but prospects (predictions).
+    from memorizz.memory_archive import TAXONOMY
+
+    assert set(archive["stores"]) == set(TAXONOMY)
     assert archive["stores"]["knowledge_base"][0]["data"]["content"] == (
         "stored over MCP"
     )

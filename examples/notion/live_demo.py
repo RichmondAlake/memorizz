@@ -160,6 +160,19 @@ def exercise(workspace, output_dir, *, client, token, progress=print):
                 "content": "Illustrative tool activity, not a real tool invocation.",
             },
         ),
+        MemoryType.PROSPECTS: (
+            "Illustrative prospect — synthetic",
+            {
+                "prospect_id": str(uuid.uuid5(source, "prospect")),
+                "record_type": "prospect",
+                "title": "Offer Alice her usual drink",
+                "predicted_situation": "Alice will ask for a drink recommendation again.",
+                "proposed_action": {"description": "Recommend her saved preference."},
+                "source_memory_ids": [f"knowledge_base:{knowledge_id}"],
+                "status": "proposed",
+                "risk_tier": 0,
+            },
+        ),
     }
     try:
         memory.repair_index()
@@ -290,7 +303,7 @@ def exercise(workspace, output_dir, *, client, token, progress=print):
         vector_records = vectors.list_all(MemoryType.KNOWLEDGE_BASE)
         assert "Alice prefers" not in json.dumps(vector_records)
         progress(
-            "Restart, all 13 memory types, conversation history, traces and index verified."
+            "Restart, all 14 memory types, conversation history, traces and index verified."
         )
         return {
             "verified_at": datetime.now(timezone.utc).isoformat(),
@@ -311,7 +324,7 @@ def exercise(workspace, output_dir, *, client, token, progress=print):
                 "Notion edit and sync",
                 "tenant isolation",
                 "restart persistence",
-                "13 memory types",
+                "14 memory types",
                 "streamed conversations",
                 "persisted traces",
                 "content-free vector store",
