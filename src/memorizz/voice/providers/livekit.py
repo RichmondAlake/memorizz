@@ -86,6 +86,17 @@ _calls: Dict[str, Any] = {}
 _calls_lock = threading.Lock()
 
 
+def call_room_prefix(agent_id: str) -> str:
+    """How the room of every one-to-one call with this agent begins."""
+    return f"memorizz-{str(agent_id)[:8]}-"
+
+
+def active_call_count() -> int:
+    """Live calls this process is holding now (one-to-one and group)."""
+    with _calls_lock:
+        return len(_calls)
+
+
 def split_model(
     descriptor: Optional[str], default_model: str
 ) -> Tuple[str, Optional[str]]:
@@ -234,7 +245,7 @@ class LiveKitVoice(VoiceProvider):
         from livekit import api
 
         # A new room per call: an agent joins exactly the room it is given.
-        room = f"memorizz-{agent_id[:8]}-{uuid.uuid4().hex[:10]}"
+        room = f"{call_room_prefix(agent_id)}{uuid.uuid4().hex[:10]}"
         key, secret = os.environ["LIVEKIT_API_KEY"], os.environ["LIVEKIT_API_SECRET"]
         visitor_token = (
             api.AccessToken(key, secret)
@@ -428,11 +439,7 @@ class LiveKitVoice(VoiceProvider):
                 stt=self._stt(http),
                 llm=_brain_llm(),
                 tts=self._tts(http),
-                # LiveKit can start on an answer before the caller has
-                # finished and throw it away if they go on. Here an answer is
-                # a real agent turn (it is remembered and shown), so it is
-                # only asked for once the turn is over.
-                preemptive_generation=False,
+                **_no_early_answers(AgentSession),
                 **session_options,
             )
             await session.start(agent=make_agent(http), room=room)
@@ -615,6 +622,26 @@ def _brain_llm() -> Any:
             raise RuntimeError("The MemoRizz agent answers through llm_node")
 
     return BrainLLM()
+
+
+def _no_early_answers(session_class: Any) -> Dict[str, Any]:
+    """The ``AgentSession`` option that turns off preemptive generation.
+
+    LiveKit can start on an answer before the caller has finished and throw
+    it away if they go on. Here an answer is a real agent turn (it is
+    remembered and shown), so it is only asked for once the turn is over.
+    Releases with ``turn_handling`` warn about the old argument on every
+    call; older 1.x releases take only the old one.
+    """
+    import inspect
+
+    try:
+        parameters = inspect.signature(session_class.__init__).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    if "turn_handling" in parameters:
+        return {"turn_handling": {"preemptive_generation": {"enabled": False}}}
+    return {"preemptive_generation": False}
 
 
 def _provider_error(exc: Exception) -> VoiceError:

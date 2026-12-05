@@ -87,10 +87,11 @@ def test_oversized_history_is_discarded_but_current_query_is_kept(memagent_with_
         "current query",
         {"conversation_history": [{"role": "assistant", "content": "fact " * 12000}]},
     )
-    assert messages == [
-        {"role": "system", "content": "system"},
-        {"role": "user", "content": "current query"},
-    ]
+    assert [message["role"] for message in messages] == ["system", "user"]
+    assert messages[0]["content"] == "system"
+    # The query, after the date line every turn has; no history.
+    assert messages[1]["content"].endswith("</memorizz:context>\n\ncurrent query")
+    assert "fact fact" not in messages[1]["content"]
 
 
 def test_oversized_current_context_fails_without_sending_or_caching(

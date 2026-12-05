@@ -212,10 +212,12 @@ async def agent_prospection_page(request: Request, agent_id: str):
 
 
 @router.get("/api/agents/{agent_id}/prospection")
-async def prospection_state(agent_id: str):
-    """Current prospection configuration, token budget, and recent prospects."""
-    record = _load_agent(agent_id)
-    return await asyncio.to_thread(_state_payload, agent_id, record)
+def prospection_state(agent_id: str):
+    """Current prospection configuration, token budget, and recent prospects.
+
+    A plain ``def`` (FastAPI's thread pool): the agent load and the store
+    reads stay off the event loop."""
+    return _state_payload(agent_id, _load_agent(agent_id))
 
 
 @router.post("/api/agents/{agent_id}/prospection")

@@ -110,8 +110,6 @@ def test_field_operations_and_current_values_do_not_invent_past_content(
 def test_current_record_ui_is_scoped_redacted_bounded_and_metadata_safe(
     history_provider, monkeypatch
 ):
-    import asyncio
-
     from fastapi import HTTPException
 
     from memorizz.ui.routers.memory_history import current_memory_record
@@ -141,20 +139,18 @@ def test_current_record_ui_is_scoped_redacted_bounded_and_metadata_safe(
     )
     try:
         response = json.loads(
-            asyncio.run(current_memory_record(event["record_id"], agent_id="a")).body
+            current_memory_record(event["record_id"], agent_id="a").body
         )
         assert response["matches_selected_version"] is True
         assert "Mira after 19:00" in response["fields"]["content"]
         assert "test-secret" not in json.dumps(response)
         with pytest.raises(HTTPException) as denied:
-            asyncio.run(current_memory_record(event["record_id"], agent_id="other"))
+            current_memory_record(event["record_id"], agent_id="other")
         assert denied.value.status_code == 404
         history_provider.update_by_id(
             record, {"content": "x" * 20000}, MemoryType.KNOWLEDGE_BASE
         )
-        preview = json.loads(
-            asyncio.run(current_memory_record(event["record_id"])).body
-        )
+        preview = json.loads(current_memory_record(event["record_id"]).body)
         assert preview["truncated"] and len(preview["fields"]["content"]) == 16000
         history_provider.update_by_id(
             record,
@@ -162,24 +158,23 @@ def test_current_record_ui_is_scoped_redacted_bounded_and_metadata_safe(
             MemoryType.KNOWLEDGE_BASE,
         )
         assert (
-            json.loads(asyncio.run(current_memory_record(event["record_id"])).body)[
-                "state"
-            ]
+            json.loads(current_memory_record(event["record_id"]).body)["state"]
             == "unavailable"
         )
     finally:
         current_principal.reset(token)
     token = current_principal.set(TracePrincipal(role="viewer"))
     try:
-        assert json.loads(
-            asyncio.run(current_memory_record(event["record_id"])).body
-        ) == {"state": "hidden", "content_mode": "metadata"}
+        assert json.loads(current_memory_record(event["record_id"]).body) == {
+            "state": "hidden",
+            "content_mode": "metadata",
+        }
     finally:
         current_principal.reset(token)
     token = current_principal.set(TracePrincipal(user_id="bob", user_bound=True))
     try:
         with pytest.raises(HTTPException) as denied:
-            asyncio.run(current_memory_record(event["record_id"]))
+            current_memory_record(event["record_id"])
         assert denied.value.status_code == 404
     finally:
         current_principal.reset(token)

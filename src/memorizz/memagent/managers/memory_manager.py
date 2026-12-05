@@ -1495,15 +1495,26 @@ class MemoryManager:
             Compressed summary content
         """
         try:
-            # Extract content from memories
+            from ..._time import local_now, spoken_date, to_utc
+
+            # Extract content from memories, each with the day it was said
+            # so "next Thursday" can be summarized as the date it meant.
             memory_contents = []
             for memory in memories:
                 content = memory.get("content", "")
                 role = memory.get("role", "")
 
                 if content:
+                    said = to_utc(memory.get("timestamp"))
+                    day = (
+                        f"{said.astimezone(local_now().tzinfo):%Y-%m-%d} "
+                        if said is not None
+                        else ""
+                    )
                     if role:
-                        memory_contents.append(f"[{role}]: {content}")
+                        memory_contents.append(f"[{day}{role}]: {content}")
+                    elif day:
+                        memory_contents.append(f"[{day.strip()}] {content}")
                     else:
                         memory_contents.append(content)
 
@@ -1518,6 +1529,9 @@ Analyze the following memory units and create a concise summary that captures:
 2. Situationally relevant context and patterns
 3. Key achievements, challenges, or learning experiences
 4. Important facts and information learned
+
+Today is {spoken_date(local_now())}. Write relative dates ("tomorrow", "next
+Thursday") as the calendar dates they meant, counted from the day each was said.
 
 Memory Units:
 {memories_text}

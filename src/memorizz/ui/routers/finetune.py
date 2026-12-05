@@ -69,9 +69,7 @@ async def _run(function, *args, **kwargs):
 
 
 @router.get("/fine-tuning", response_class=HTMLResponse)
-async def finetune_page(
-    request: Request, dataset: str = "", tab: str = "", run: str = ""
-):
+def finetune_page(request: Request, dataset: str = "", tab: str = "", run: str = ""):
     if not _state.get("provider"):
         return RedirectResponse("/connect", status_code=302)
     _provider()
@@ -94,7 +92,7 @@ async def finetune_page(
 
 
 @router.get("/fine-tuning/models", response_class=HTMLResponse)
-async def model_registry_page(request: Request):
+def model_registry_page(request: Request):
     if not _state.get("provider"):
         return RedirectResponse("/connect", status_code=302)
     _provider()
@@ -368,7 +366,7 @@ async def evaluations(dataset_id: str = ""):
 
 
 @router.get("/api/finetune/jobs/{job_id}")
-async def get_job(job_id: str):
+def get_job(job_id: str):
     job = _jobs.get(job_id)
     if job is None:
         raise HTTPException(404, "No such job (the server may have restarted)")

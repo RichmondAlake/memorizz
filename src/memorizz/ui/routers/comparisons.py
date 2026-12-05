@@ -99,7 +99,7 @@ def stop_comparison_workers():
 
 
 @router.get("/evalground/compare", response_class=HTMLResponse)
-async def page(request: Request):
+def page(request: Request):
     if not _state["provider"]:
         return RedirectResponse("/connect", status_code=302)
     return templates.TemplateResponse(
@@ -117,7 +117,7 @@ async def page(request: Request):
 
 
 @router.get("/evalground/comparisons")
-async def history():
+def history():
     values = []
     for path in sorted(
         root().glob("*/config.json"), key=lambda p: p.stat().st_mtime, reverse=True
@@ -367,12 +367,12 @@ async def start(request: Request):
 
 
 @router.get("/evalground/comparisons/{run_id}")
-async def detail(run_id: str):
+def detail(run_id: str):
     return read_result(run_id)
 
 
 @router.get("/evalground/comparisons/{run_id}/evidence")
-async def evidence(run_id: str, case_id: str):
+def evidence(run_id: str, case_id: str):
     """Inspect the saved candidate pool without fetching or reranking memories."""
     path = directory(run_id)
     cases_path = path / "cases.json"
@@ -419,7 +419,7 @@ async def stop(run_id: str):
 
 
 @router.get("/evalground/comparisons/{run_id}/export")
-async def export(run_id: str, format: str = "json"):
+def export(run_id: str, format: str = "json"):
     result = read_result(run_id)
     if format == "json":
         return JSONResponse(

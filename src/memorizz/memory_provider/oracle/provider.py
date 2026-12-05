@@ -2064,6 +2064,7 @@ class OracleProvider(
             catalog = self._load_schema_catalog(cursor)
             self._raise_for_missing_tables(table_errors, catalog)
             self._create_standard_indexes(cursor, conn, catalog)
+            self._create_observability_indexes(cursor, conn, catalog)
 
         # Ensure existing tables have all the columns the provider expects.
         self._migrate_table_schemas(catalog)
@@ -5398,12 +5399,17 @@ class OracleProvider(
             or digest(payload) != fingerprint
         ):
             return False
+        from .binds import bind_clobs
+
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.setinputsizes(expected=oracledb.DB_TYPE_CLOB)
             cursor.execute(
                 f"DELETE FROM {self._get_table_name(MemoryType.SHARED_MEMORY)} WHERE memory_id = :record_id AND DBMS_LOB.COMPARE(content, :expected) = 0",
-                {"record_id": record_id, "expected": row["content"]},
+                bind_clobs(
+                    cursor,
+                    {"record_id": record_id, "expected": row["content"]},
+                    ("expected",),
+                ),
             )
             removed = cursor.rowcount == 1
             conn.commit()
@@ -5645,6 +5651,76 @@ class OracleProvider(
     def _observability_json_value(key: str) -> str:
         return f"JSON_VALUE(content, '$.{key}' RETURNING VARCHAR2(512) NULL ON ERROR)"
 
+    @classmethod
+    def _observability_memory_expr(cls) -> str:
+        jv = cls._observability_json_value
+        return f"COALESCE({jv('trace_memory_id')}, {jv('memory_id')}, memory_id)"
+
+    @classmethod
+    def _observability_index_specs(cls) -> Dict[str, str]:
+        """Index name -> the expressions ``query_observability_records``
+        filters on, written exactly as the query writes them (Oracle uses a
+        function-based index only for the same expression).
+
+        Without them every observability read (a conversation's trace
+        replays, its context history, the memory timeline) parses the JSON
+        of every shared-memory row: about 14 seconds for 15,000 rows on a
+        small Autonomous Database.
+        """
+        record_type = cls._observability_json_value("record_type")
+        return {
+            "idx_shared_obs_memory": (
+                f"{record_type}, {cls._observability_memory_expr()}"
+            ),
+            "idx_shared_obs_agent": (
+                f"{record_type}, {cls._observability_json_value('agent_id')}"
+            ),
+        }
+
+    def _create_observability_indexes(
+        self, cursor, conn, catalog: Optional[Dict[str, Any]] = None
+    ) -> List[str]:
+        """Create the observability indexes the schema lacks; returns the
+        names created.
+
+        ``ONLINE`` keeps the table writable while an index builds (agents
+        keep recording traces); an edition without online builds gets a
+        plain build. A failure is logged, never raised: reads still work,
+        only slower.
+        """
+        existing = (catalog or {}).get("indexes")
+        if existing is None:
+            cursor.execute("SELECT index_name FROM user_indexes")
+            existing = {str(row[0]).upper() for row in cursor.fetchall()}
+        table = self._get_table_name(MemoryType.SHARED_MEMORY)
+        created: List[str] = []
+        for name, expressions in self._observability_index_specs().items():
+            if name.upper() in existing:
+                continue
+            statement = f"CREATE INDEX {name} ON {table} ({expressions})"
+            for suffix in (" ONLINE", ""):
+                try:
+                    cursor.execute(statement + suffix)
+                    conn.commit()
+                except Exception as exc:
+                    conn.rollback()
+                    text = str(exc)
+                    if any(code in text for code in ("ORA-00955", "ORA-01408")):
+                        break  # created meanwhile, or the same columns exist
+                    if suffix and "ORA-00439" in text:
+                        continue  # no online builds in this edition
+                    logger.warning(
+                        "Could not create observability index %s (reads stay "
+                        "correct, only slower): %s",
+                        name,
+                        exc,
+                    )
+                    break
+                created.append(name)
+                existing.add(name.upper())
+                break
+        return created
+
     @staticmethod
     def _encode_observability_cursor(timestamp: Any, row_key: str) -> str:
         payload = json.dumps({"v": 2, "last": [str(timestamp or ""), str(row_key)]})
@@ -5755,7 +5831,7 @@ class OracleProvider(
             "TO_CHAR(created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.FF6') || '+00:00')"
         )
         agent_expr = jv("agent_id")
-        memory_expr = f"COALESCE({jv('trace_memory_id')}, {jv('memory_id')}, memory_id)"
+        memory_expr = self._observability_memory_expr()
 
         clauses: List[str] = []
         binds: Dict[str, Any] = {}
@@ -6876,20 +6952,26 @@ class OracleProvider(
 
     def compare_and_swap_shared_memory(self, memory_id, expected_content, content):
         table = self._get_table_name(MemoryType.SHARED_MEMORY)
+        from .binds import bind_clobs
+
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.setinputsizes(
-                expected=oracledb.DB_TYPE_CLOB, content=oracledb.DB_TYPE_CLOB
-            )
-            cursor.execute(
-                f"UPDATE {table} SET content = :content, updated_at = {UTC_NOW_SQL} "
-                "WHERE memory_id = :memory_id AND "
-                "((content IS NULL AND :expected IS NULL) OR DBMS_LOB.COMPARE(content, :expected) = 0)",
+            # Long JSON as temporary LOBs: python-oracledb 26 refuses this
+            # statement (ORA-24816) with a long string under a CLOB input size.
+            binds = bind_clobs(
+                cursor,
                 {
                     "memory_id": memory_id,
                     "expected": expected_content,
                     "content": content,
                 },
+                ("expected", "content"),
+            )
+            cursor.execute(
+                f"UPDATE {table} SET content = :content, updated_at = {UTC_NOW_SQL} "
+                "WHERE memory_id = :memory_id AND "
+                "((content IS NULL AND :expected IS NULL) OR DBMS_LOB.COMPARE(content, :expected) = 0)",
+                binds,
             )
             updated = cursor.rowcount == 1
             conn.commit()

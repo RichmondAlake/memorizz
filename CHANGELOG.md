@@ -1,5 +1,82 @@
 # Changelog
 
+## 0.17.34 — 2026-12-05
+
+### Added
+
+- **`agent.add_knowledge(text_or_path)`** puts a document in the agent's
+  knowledge base and keeps it there: it ingests the text or file (PDF,
+  Markdown, text, CSV, JSON, HTML, code), attaches it, turns on
+  knowledge-base recall if it was off and saves the agent. Returns the
+  `knowledge_base_id`. No router decides where it goes, unlike `remember`.
+- **Live voice calls for playground guests.** A guest of one agent's
+  playground (a Simuground workshop key) can start a LiveKit call inside one
+  of that agent's conversations. Starting a call and every answer in it count
+  against the guest's turn limit; a call ends after
+  `MEMORIZZ_GUEST_CALL_SECONDS` (300), the server holds at most
+  `MEMORIZZ_GUEST_MAX_CALLS` (4) before refusing a guest's new call, and a
+  guest can hang up only their own agent's calls.
+- **`memorizz.tooling.checks_arguments(check)`** lets a tool refuse its
+  arguments before the approval gate proposes it; `argument_refusal(tool,
+  arguments)` asks the check.
+- **The UI logs what makes it slow:** a request slower than
+  `MEMORIZZ_UI_SLOW_REQUEST_MS` (2000) with its path, and any stall of the
+  server's event loop longer than `MEMORIZZ_UI_LOOP_STALL_S` (1 s) with the
+  code that held it.
+
+### Changed
+
+- **Every turn carries today's date and time** in the owner's time zone
+  (the request context's `timezone`, else `agent.default_timezone`, else
+  `MEMORIZZ_DEFAULT_TIMEZONE`, else this machine's). It sits in the
+  per-turn context block, so the system prompt stays cache-stable. Facts the
+  agent extracts and compression summaries write relative dates ("next
+  Thursday") as the calendar dates they meant, and a semantic-cache answer
+  is reused only on the day it was given.
+- **The UI answers while it works.** Its page and API reads run on worker
+  threads instead of the server's event loop, where one slow storage read
+  held up every other request (health checks included). Background work gets
+  64 threads (`MEMORIZZ_UI_THREADS`) instead of six on a two-CPU server.
+  Static files linked with a `?v=` version are cached for a day; the rest
+  are checked on every use.
+- **Oracle: observability reads are indexed.** Two function-based indexes on
+  the shared-memory table (`idx_shared_obs_memory`, `idx_shared_obs_agent`)
+  cover the filters of trace replays, context history and the memory
+  timeline. They are created at start-up with `ONLINE`, so the table stays
+  writable while they build (about 20 seconds each for 15,000 rows). On a
+  store of that size, loading one conversation's trace replays went from 13.8
+  seconds to under 0.1 seconds. The playground now asks for a conversation's
+  replays by the conversation alone.
+- **Accepting a prospect the owner carries out prepares it instead of
+  refusing.** The agent does the parts it can do with its tools and, for a
+  part only the owner can do in person (attend, meet, call), prepares what
+  they need (a shortlist, an opening line, a brief) and says what is left.
+- **The web tools are declared read-only.** `internet_search` and
+  `open_web_page` are nondeterministic reads with no side effects, so
+  prospection rates them Tier 0 instead of pausing for approval.
+
+### Fixed
+
+- **python-oracledb 26:** the shared-memory compare-and-swap failed with
+  ORA-24816 once its JSON passed about 8 KB, because version 26 sends long
+  text under a CLOB input size as LONG data. Long text is now bound as a
+  temporary LOB, which every version sends as a LOB (also in the opt-in span
+  index).
+- **The semantic cache now serves agents with memory.** The agent's own
+  memory tools (`remember`, `update_persona`, the entity tools) no longer
+  make every lookup skip the cache, and a turn whose lookup was skipped is no
+  longer written, since it could never be served.
+- **`remember()` files a stated procedure as a conversation does:** the
+  extraction gate reads the text first, and when the router is unsure the
+  procedure reader is asked before the text falls back to the knowledge base.
+- **A stated procedure's skill description reads as one clause** ("For intro
+  messages on Dana's behalf", not "When For intro messages…").
+- **LiveKit:** early answers are turned off with `turn_handling` where
+  livekit-agents has it, instead of the deprecated `preemptive_generation`.
+- **Automations:** a new job with a placeholder name or task ("noop"), no
+  task, an unknown time zone or a schedule that does not parse is refused
+  with the reason before anyone is asked to approve it.
+
 ## 0.17.33 — 2026-12-05
 
 ### Added

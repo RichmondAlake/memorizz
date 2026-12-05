@@ -59,7 +59,7 @@ def _table(webset_id: str) -> Dict[str, Any]:
 
 
 @router.get("/api/agents/{agent_id}/exa")
-async def exa_made(agent_id: str):
+def exa_made(agent_id: str):
     """The websets and monitors this agent has made, newest first."""
     _load_agent(agent_id)
     records = ExaRecords(agent_id)

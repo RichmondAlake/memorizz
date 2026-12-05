@@ -706,9 +706,11 @@ def _load_thread_trace_bundles(
     try:
         query = getattr(provider, "query_observability_records", None)
         if callable(query):
+            # The conversation alone: agent and memory filters are ORed, so
+            # adding the agent would read every bundle the agent ever wrote
+            # (and no index covers that). The agent is checked below.
             page = query(
                 MemoryType.SHARED_MEMORY,
-                agent_ids=[normalized_agent_id] if normalized_agent_id else None,
                 memory_ids=[normalized_memory_id],
                 record_type="observability_trace_bundle",
                 limit=limit or 1000,
@@ -1380,7 +1382,7 @@ def _first_run() -> Dict[str, Any]:
 
 
 @router.get("/playground", response_class=HTMLResponse)
-async def playground_index(request: Request):
+def playground_index(request: Request):
     """Show the playground page with agent selector."""
     if not _state["provider"]:
         return RedirectResponse(url="/connect", status_code=302)
@@ -1430,7 +1432,7 @@ async def playground_index(request: Request):
 
 
 @router.get("/agents/{agent_id}/playground", response_class=HTMLResponse)
-async def agent_playground(
+def agent_playground(
     request: Request,
     agent_id: str,
     config_error: Optional[str] = None,
@@ -2655,10 +2657,13 @@ def _thread_order_key(row: Dict[str, Any]) -> float:
 
 
 @router.get("/agents/{agent_id}/playground/thread")
-async def agent_playground_thread(
+def agent_playground_thread(
     agent_id: str, memory_id: str = "", limit: int = THREAD_PAGE_SIZE
 ):
-    """Return the newest page of one of the agent's own conversations."""
+    """Return the newest page of one of the agent's own conversations.
+
+    A plain ``def``: FastAPI runs it in its thread pool, so the store reads
+    below never hold up other requests."""
     if not _state["provider"]:
         raise HTTPException(status_code=400, detail="Not connected")
 
@@ -2703,9 +2708,7 @@ async def agent_playground_thread(
         )
 
     serialized = [_serialize_thread_message(msg) for msg in messages]
-    await run_in_threadpool(
-        _mark_harness_turns, serialized, agent_id, requested_memory_id
-    )
+    _mark_harness_turns(serialized, agent_id, requested_memory_id)
     thread_memory = _load_thread_memories(agent_id, requested_memory_id)
     toolbox_memory = thread_memory["toolbox"]
     workflow_memory = thread_memory["workflow"]

@@ -1912,7 +1912,7 @@ def _default_sandbox_for_form() -> Dict[str, Any]:
 
 
 @router.get("/agents/new", response_class=HTMLResponse)
-async def agent_create_page(
+def agent_create_page(
     request: Request, template: str = "", saved: str = "", deleted: str = ""
 ):
     """Show form to create a new agent; ``?template=<key>`` fills it in."""
@@ -2784,7 +2784,7 @@ async def agent_create_submit(
 
 
 @router.get("/agents/{agent_id}/edit", response_class=HTMLResponse)
-async def agent_edit_page(request: Request, agent_id: str):
+def agent_edit_page(request: Request, agent_id: str):
     """Show form to edit an agent."""
     if not _state["provider"]:
         return RedirectResponse(url="/connect", status_code=302)
@@ -3368,7 +3368,7 @@ async def agent_edit_submit(
 
 
 @router.get("/agents/{agent_id}")
-async def agent_detail(agent_id: str):
+def agent_detail(agent_id: str):
     """The standalone detail page has been retired — the playground is
     the canonical agent view. Redirect so bookmarks and legacy callers
     still land somewhere useful."""

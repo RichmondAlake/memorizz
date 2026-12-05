@@ -32,7 +32,7 @@ router = APIRouter(tags=["vercel-skills"])
 
 
 @router.get("/vercel-skills", response_class=HTMLResponse)
-async def vercel_skills_page(request: Request):
+def vercel_skills_page(request: Request):
     """Vercel Agent Skills marketplace browser."""
     if not _state["provider"]:
         return RedirectResponse(url="/connect", status_code=302)
@@ -136,7 +136,7 @@ def _attached(agent: Any) -> List[Dict[str, Any]]:
 
 
 @router.get("/api/agents/{agent_id}/skills")
-async def api_agent_skills(agent_id: str):
+def api_agent_skills(agent_id: str):
     """Skill files attached to an agent."""
     return {"ok": True, "skills": _attached(_load_agent(agent_id))}
 

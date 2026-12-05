@@ -26,6 +26,12 @@ kb_id = kb.ingest_knowledge(
 # Attach to an agent so its retrievals scope to this knowledge
 kb.attach_to_agent(agent, kb_id)
 
+# Or, in one step: ingest, attach and save the agent. Takes text or a path
+# (PDF, Markdown, text, CSV, JSON, HTML, code); recall and
+# knowledge_base_lookup find it from the next turn.
+kb_id = agent.add_knowledge("handbook.pdf")
+kb_id = agent.add_knowledge("Lunch is at 13:00 in Room 4.", namespace="workshop")
+
 # For a user-facing lookup, call the provider with the exact tenant scope.
 hits = provider.retrieve_by_query(
     query="What does premium include?",

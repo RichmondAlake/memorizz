@@ -146,7 +146,7 @@ def _report_panel(report) -> Dict[str, Any]:
 
 
 @router.get("/memory/workflows", response_class=HTMLResponse)
-async def workflow_classes_page(request: Request):
+def workflow_classes_page(request: Request):
     """Workflow memory grouped into trajectory classes with gate status."""
     if not _state["provider"]:
         return RedirectResponse(url="/connect", status_code=302)
@@ -237,7 +237,7 @@ async def workflow_classes_page(request: Request):
 
 
 @router.get("/memory/skills", response_class=HTMLResponse)
-async def skills_page(request: Request):
+def skills_page(request: Request):
     """Learned skills with lifecycle status and actions."""
     if not _state["provider"]:
         return RedirectResponse(url="/connect", status_code=302)

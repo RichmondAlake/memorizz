@@ -273,6 +273,43 @@ def governed_tool(
     return decorator
 
 
+def checks_arguments(
+    check: Callable[[Dict[str, Any]], Optional[str]],
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Give a tool a check of its arguments that runs before approval.
+
+    A tool that needs approval otherwise pauses the turn as soon as the model
+    calls it, even with arguments it would refuse ("noop"), and the user is
+    asked to approve a call that would fail. ``check(arguments)`` returns
+    why the arguments are refused, or None; a refusal goes back to the model
+    as the tool's result, no approval is asked for, and the turn goes on.
+    """
+
+    def decorator(function: Callable[..., Any]) -> Callable[..., Any]:
+        setattr(function, "__memorizz_check_arguments__", check)
+        return function
+
+    return decorator
+
+
+def argument_refusal(
+    function: Optional[Callable[..., Any]], arguments: Mapping[str, Any]
+) -> Optional[str]:
+    """Why ``function``'s own check (``checks_arguments``) refuses
+    ``arguments``; None when they pass or it has no check."""
+    seen = 0
+    while function is not None and seen < 8:
+        check = getattr(function, "__memorizz_check_arguments__", None)
+        if callable(check):
+            try:
+                reason = check(dict(arguments or {}))
+            except Exception as exc:
+                return str(exc) or "The arguments were refused."
+            return str(reason) if reason else None
+        function, seen = getattr(function, "__wrapped__", None), seen + 1
+    return None
+
+
 def policy_for_callable(function: Optional[Callable[..., Any]]) -> ToolPolicy:
     value = getattr(function, "__memorizz_tool_policy__", None)
     if isinstance(value, ToolPolicy):
@@ -1322,7 +1359,9 @@ __all__ = [
     "ToolPolicy",
     "ToolResult",
     "ToolResultPolicy",
+    "argument_refusal",
     "callable_json_schema",
+    "checks_arguments",
     "governed_tool",
     "normalize_tool_result",
     "policy_for_callable",

@@ -4,9 +4,11 @@
 
 """FastAPI application for Memorizz Local UI."""
 
+import asyncio
 import logging
 import os
 import threading
+import time
 import uuid
 from contextlib import asynccontextmanager
 
@@ -814,6 +816,51 @@ def _authenticates_itself(path: str, extra_paths: Any = ()) -> bool:
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
+#: A request slower than this (to its first byte) is logged with its route,
+#: so a slow page names itself. MEMORIZZ_UI_SLOW_REQUEST_MS overrides it;
+#: 0 turns the log off.
+SLOW_REQUEST_MS = 2000
+
+
+def _slow_request_ms() -> int:
+    try:
+        return int(os.environ.get("MEMORIZZ_UI_SLOW_REQUEST_MS") or SLOW_REQUEST_MS)
+    except ValueError:
+        return SLOW_REQUEST_MS
+
+
+def _log_if_slow(request, status_code: int, started: float) -> None:
+    """Warn about a request whose response took longer than the threshold.
+
+    Logs the method, the path without its query string (which can carry
+    search text) and the time to the response's headers; a stream's body
+    is not counted.
+    """
+    threshold = _slow_request_ms()
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    if threshold > 0 and elapsed_ms >= threshold:
+        logger.warning(
+            "Slow request: %s %s -> %s in %.0f ms",
+            request.method,
+            request.url.path[:200],
+            status_code,
+            elapsed_ms,
+        )
+
+
+def _static_cache_control(request) -> str:
+    """How long a browser keeps a static file.
+
+    Templates link most assets with ``?v=<n>`` and bump it when the file
+    changes, so those are kept for a day without asking again. Not every
+    change has bumped it, so not for longer, and not ``immutable``. An
+    unversioned file is checked on every use (``no-cache`` with its ETag,
+    a 304 when unchanged).
+    """
+    if request.query_params.get("v"):
+        return "public, max-age=86400"
+    return "no-cache"
+
 
 def _request_is_cross_origin(request: Request) -> bool:
     """Whether a browser sent this request from another site.
@@ -835,10 +882,81 @@ def _request_is_cross_origin(request: Request) -> bool:
     return parsed.netloc.lower() != request.url.netloc.lower()
 
 
+#: Threads ``asyncio.to_thread`` may use in the console process. Python's
+#: default is ``min(32, CPUs + 4)``, 6 on a two-CPU server: the Simuground's
+#: concurrent agent turns (each waiting seconds on a model) filled it, and
+#: every other ``to_thread`` call (a page's store read, a voice session)
+#: queued behind them. Waiting threads cost memory, not CPU.
+DEFAULT_EXECUTOR_THREADS = 64
+
+
+#: The event loop serves every page, static file and health check; a stall
+#: this long (seconds) is logged with what the loop was running.
+#: MEMORIZZ_UI_LOOP_STALL_S overrides it; 0 turns the watch off.
+LOOP_STALL_SECONDS = 1.0
+
+
+def _watch_event_loop(loop, loop_thread_id: int, stop: threading.Event) -> None:
+    """Log, once per stall, the stack of a loop that does not answer.
+
+    Every second a no-op is queued on the loop; when it has not run after
+    the threshold, the loop thread's current stack names the code holding
+    it (synchronous work inside an ``async def`` handler, typically).
+    """
+    import sys
+    import traceback
+
+    try:
+        threshold = float(
+            os.environ.get("MEMORIZZ_UI_LOOP_STALL_S") or LOOP_STALL_SECONDS
+        )
+    except ValueError:
+        threshold = LOOP_STALL_SECONDS
+    if threshold <= 0:
+        return
+    while not stop.wait(1.0):
+        answered = threading.Event()
+        started = time.perf_counter()
+        try:
+            loop.call_soon_threadsafe(answered.set)
+        except RuntimeError:
+            return  # the loop has closed
+        if answered.wait(threshold):
+            continue
+        frame = sys._current_frames().get(loop_thread_id)
+        stack = "".join(traceback.format_stack(frame, limit=12)) if frame else ""
+        answered.wait(60)  # measure the whole stall, once
+        logger.warning(
+            "Event loop blocked for %.1f s; it was running:\n%s",
+            time.perf_counter() - started,
+            stack.rstrip(),
+        )
+
+
+def _widen_default_executor() -> None:
+    """Give the running loop a default executor with room for model waits
+    (``MEMORIZZ_UI_THREADS`` overrides the size)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    try:
+        size = int(os.environ.get("MEMORIZZ_UI_THREADS") or DEFAULT_EXECUTOR_THREADS)
+    except ValueError:
+        size = DEFAULT_EXECUTOR_THREADS
+    try:
+        asyncio.get_running_loop().set_default_executor(
+            ThreadPoolExecutor(
+                max_workers=max(8, min(size, 256)), thread_name_prefix="memorizz-ui"
+            )
+        )
+    except RuntimeError:
+        pass  # no running loop (an app built for a test client)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Manage application lifecycle."""
     logger.info("Memorizz UI starting...")
+    _widen_default_executor()
     automations_stop_event = threading.Event()
     automations_thread: Optional[threading.Thread] = None
 
@@ -954,8 +1072,16 @@ async def lifespan(app: FastAPI):
         name="memorizz-failure-alerts",
         daemon=True,
     ).start()
+    loop_watch_stop = threading.Event()
+    threading.Thread(
+        target=_watch_event_loop,
+        args=(asyncio.get_running_loop(), threading.get_ident(), loop_watch_stop),
+        name="memorizz-loop-watch",
+        daemon=True,
+    ).start()
     yield
     failure_alerts_stop.set()
+    loop_watch_stop.set()
 
     # Stop WhatsApp worker on shutdown
     if _state.get("whatsapp_worker_stop_event"):
@@ -1228,9 +1354,11 @@ def create_app(
             source="ui",
             **(principal.filters() if principal else {}),
         )
+        started = time.perf_counter()
         try:
             with history_scope:
                 response = await call_next(request)
+            _log_if_slow(request, response.status_code, started)
             if request.method.upper() not in _SAFE_METHODS:
                 from .activity import record as record_activity
 
@@ -1247,6 +1375,8 @@ def create_app(
         response.headers.setdefault("Referrer-Policy", "same-origin")
         if path.startswith("/traces"):
             response.headers["Cache-Control"] = "no-store, max-age=0"
+        elif path.startswith("/static/") and response.status_code in {200, 304}:
+            response.headers.setdefault("Cache-Control", _static_cache_control(request))
         return response
 
     # Mount static files
@@ -1368,7 +1498,7 @@ def create_app(
         return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
     @app.get("/login", response_class=HTMLResponse)
-    async def login_page(request: Request, next: str = "/"):
+    def login_page(request: Request, next: str = "/"):
         if not access.enabled or access.request_is_authenticated(request):
             return RedirectResponse(url="/", status_code=303)
         next_path = next if next.startswith("/") and not next.startswith("//") else "/"
@@ -1411,7 +1541,7 @@ def create_app(
         return response
 
     @app.get("/", response_class=HTMLResponse)
-    async def index(request: Request):
+    def index(request: Request):
         """Home is the playground: a composer and every agent to pick from.
         Not connected, the connect page."""
         if _state["provider"]:
@@ -1521,7 +1651,7 @@ def create_app(
         }
 
     @app.get("/connect", response_class=HTMLResponse)
-    async def connect_page(request: Request):
+    def connect_page(request: Request):
         """Show the connection page."""
         return templates.TemplateResponse(
             "connect.html", _connect_context(request, None, None)
@@ -1559,7 +1689,7 @@ def create_app(
 
     @app.get("/activity", response_class=HTMLResponse)
     @app.get("/activity.csv")
-    async def activity_page(request: Request):
+    def activity_page(request: Request):
         """Changes made through this UI, newest first."""
         from . import activity
         from . import dashboard as dash
@@ -1613,7 +1743,7 @@ def create_app(
         )
 
     @app.get("/disconnect")
-    async def disconnect():
+    def disconnect():
         """Disconnect from the current provider."""
         disconnect_provider()
         return RedirectResponse(url="/connect", status_code=302)
@@ -1666,7 +1796,7 @@ def create_app(
         )
 
     @app.get("/settings", response_class=HTMLResponse)
-    async def settings_page(request: Request):
+    def settings_page(request: Request):
         """Show API key settings page."""
         if not _state["provider"]:
             return RedirectResponse(url="/connect", status_code=302)
@@ -1944,7 +2074,7 @@ def create_app(
         )
 
     @app.get("/automations", response_class=HTMLResponse)
-    async def automations_page(request: Request, agent_id: Optional[str] = None):
+    def automations_page(request: Request, agent_id: Optional[str] = None):
         """List automation jobs for the connected provider."""
         if not _state["provider"]:
             return RedirectResponse(url="/connect", status_code=302)
@@ -2047,7 +2177,7 @@ def create_app(
         )
 
     @app.get("/automations/new", response_class=HTMLResponse)
-    async def automations_create_page(request: Request, agent_id: Optional[str] = None):
+    def automations_create_page(request: Request, agent_id: Optional[str] = None):
         """Render create automation form."""
         if not _state["provider"]:
             return RedirectResponse(url="/connect", status_code=302)
@@ -2144,7 +2274,7 @@ def create_app(
         return RedirectResponse(url=f"/automations/{created.job_id}", status_code=302)
 
     @app.get("/automations/{job_id}/edit", response_class=HTMLResponse)
-    async def automations_edit_page(request: Request, job_id: str):
+    def automations_edit_page(request: Request, job_id: str):
         """Render edit automation form."""
         if not _state["provider"]:
             return RedirectResponse(url="/connect", status_code=302)
@@ -2250,7 +2380,7 @@ def create_app(
         return RedirectResponse(url=f"/automations/{existing.job_id}", status_code=302)
 
     @app.get("/automations/{job_id}", response_class=HTMLResponse)
-    async def automations_detail_page(request: Request, job_id: str):
+    def automations_detail_page(request: Request, job_id: str):
         """Show automation job detail + run history."""
         if not _state["provider"]:
             return RedirectResponse(url="/connect", status_code=302)
@@ -2398,7 +2528,7 @@ def create_app(
     # -------------------------------------------------------------------------
 
     @app.get("/api/persona-presets")
-    async def api_persona_presets():
+    def api_persona_presets():
         """Return the built-in persona presets sourced from RoleType + PREDEFINED_INFO.
 
         Used by the agent config UI to populate the "Load built-in preset"
@@ -2421,7 +2551,7 @@ def create_app(
         return {"presets": presets}
 
     @app.get("/api/personas")
-    async def api_list_personas():
+    def api_list_personas():
         """List saved personas from the PERSONAS collection.
 
         Powers the "Load saved persona" dropdown in the agent config UI.
@@ -2469,7 +2599,7 @@ def create_app(
         return {"personas": personas, "count": len(personas)}
 
     @app.get("/api/automations/{job_id}/runs")
-    async def api_automation_runs(job_id: str, limit: int = 50):
+    def api_automation_runs(job_id: str, limit: int = 50):
         """JSON endpoint for polling automation run history."""
         if not _state["provider"]:
             raise HTTPException(status_code=400, detail="Not connected")
@@ -2486,7 +2616,7 @@ def create_app(
         }
 
     @app.get("/api/agents/{agent_id}/automation-runs")
-    async def api_agent_automation_runs(agent_id: str):
+    def api_agent_automation_runs(agent_id: str):
         """JSON endpoint returning recent automation runs and jobs for an agent."""
         if not _state["provider"]:
             raise HTTPException(status_code=400, detail="Not connected")

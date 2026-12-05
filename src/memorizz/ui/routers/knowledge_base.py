@@ -189,7 +189,7 @@ async def api_agent_knowledge_base_ingest(
 
 
 @router.get("/api/agents/{agent_id}/knowledge-base")
-async def api_agent_knowledge_base(agent_id: str):
+def api_agent_knowledge_base(agent_id: str):
     """Return the agent's current knowledge base entries as JSON.
 
     Used by the playground to refresh the Knowledge Base panel in

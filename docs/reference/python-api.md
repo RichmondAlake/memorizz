@@ -63,6 +63,7 @@ This page covers the stable, high-value Python surface. Import public types from
         - with_memory_routing
         - with_reranker
         - remember
+        - add_knowledge
         - plan_memory_consolidation
         - apply_memory_consolidation
         - restore_memory_consolidation

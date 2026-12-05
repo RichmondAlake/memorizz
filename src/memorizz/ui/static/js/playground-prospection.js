@@ -1036,7 +1036,12 @@
         clearCard();
         try { await call(`/prospects/${encodeURIComponent(pid)}/accept`, {run: false}); } catch (_) {}
         const draft = queryEl.value;
-        queryEl.value = 'Please carry out this prospected action:\n\n' + (prospect.prompt || (prospect.proposed_action && prospect.proposed_action.description) || prospect.message);
+        // Same wording as ACT_PREFIX in prospection/engine.py: a step only the
+        // owner can take is prepared for, not refused.
+        queryEl.value = 'Please carry out this prospected action. Do the parts you can do with your tools. '
+            + "A part only I can do in person (attend, meet, call, approach someone) is mine: don't refuse it, "
+            + 'prepare what I need for it instead (a shortlist, an opening line, a brief) and say what is left for me to do:\n\n'
+            + (prospect.prompt || (prospect.proposed_action && prospect.proposed_action.description) || prospect.message);
         queryEl.dispatchEvent(new Event('input', {bubbles: true}));
         nextCheck = Date.now() + POLL_MS;
         sendMessage();

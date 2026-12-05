@@ -95,6 +95,10 @@ def _routes(agent: str) -> List[tuple]:
         (read, r"/api/nav/agent-status"),
         ({"POST"}, rf"/agents/{a}/playground/stream"),
         ({"POST"}, rf"/agents/{a}/playground/compact"),
+        # A live voice call inside one of its conversations, and hanging up
+        # (the routes hold guests to the call limits and their own calls).
+        ({"POST"}, rf"/api/agents/{a}/voice/session"),
+        ({"DELETE"}, rf"/api/agents/{a}/voice/session/[^/]+"),
         # Rename or delete one of its own conversations (the routes check
         # that the conversation is this agent's).
         ({"POST", "DELETE"}, rf"/api/agents/{a}/threads/[^/]+"),
@@ -141,6 +145,8 @@ def allowed_writes(scope: GuestScope) -> List[str]:
     return [
         f"/agents/{agent}/playground/stream",
         f"/agents/{agent}/playground/compact",
+        f"/api/agents/{agent}/voice/session",
+        f"/api/agents/{agent}/voice/session/*",
         f"/api/agents/{agent}/threads/*",
     ]
 

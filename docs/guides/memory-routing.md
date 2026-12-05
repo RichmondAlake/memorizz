@@ -53,7 +53,11 @@ Where a routed memory goes:
 
 The conversation itself is always recorded, so the router never chooses
 conversation memory, summaries or tool logs. Below `min_confidence` (0.5)
-capture files nothing, and `remember` keeps the text in the knowledge base.
+capture files nothing. `remember` reads the text as a turn's message is
+read: a stated procedure goes to procedure filing, and when the router is
+unsure the procedure reader is asked before the text is kept in the
+knowledge base. For a whole document, use `agent.add_knowledge(...)`, which
+no router decides on (see [Semantic Memory](../memory-types/semantic.md)).
 
 A sealed conversation (`retrieval_policy="sealed"`) never writes to shared
 stores: its facts go to the conversation's own entity scope, and nothing

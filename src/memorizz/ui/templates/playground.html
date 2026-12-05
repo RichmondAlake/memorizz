@@ -2,7 +2,7 @@
 
 {% block title %}Playground - {{ (agent.name or (agent.persona.name if agent.persona and agent.persona.name else 'Agent')) if agent else 'Agent' }} - Memorizz{% endblock %}
 
-{% block body_attrs %} class="page-playground" data-sidebar-scope="playground" data-sidebar-default="collapsed"{% if guest_mode %} data-read-only-keep="#pg-query, #pg-send-btn, #compact-context-btn, [data-thread-action]"{% endif %}{% endblock %}
+{% block body_attrs %} class="page-playground" data-sidebar-scope="playground" data-sidebar-default="collapsed"{% if guest_mode %} data-read-only-keep="#pg-query, #pg-send-btn, #compact-context-btn, #pg-call-btn, #pg-call-end, [data-thread-action]"{% endif %}{% endblock %}
 
 {% block head %}
 <link rel="stylesheet" href="/static/css/playground.css?v=44">
@@ -18,7 +18,7 @@
 <script src="/static/js/playground-call.js?v=1" defer></script>
 <script src="/static/js/local-models.js?v=1"></script>
 <script src="/static/js/playground-timers.js?v=2" defer></script>
-<script src="/static/js/playground-prospection.js?v=5" defer></script>
+<script src="/static/js/playground-prospection.js?v=6" defer></script>
 <script src="/static/js/playground-traces.js?v=1" defer></script>
 <script src="/static/js/playground-displays.js?v=7"></script>
 <link rel="stylesheet" href="/static/css/pages/harnesses.css?v=31">

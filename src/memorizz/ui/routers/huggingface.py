@@ -85,7 +85,7 @@ async def huggingface_delete(repo_id: str):
 
 
 @router.get("/installed")
-async def huggingface_installed():
+def huggingface_installed():
     """Report which HuggingFace repos are cached locally.
 
     Powers the same "Not cached locally" / "Available offline" banner as Ollama,

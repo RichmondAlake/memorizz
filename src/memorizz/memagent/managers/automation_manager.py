@@ -19,11 +19,42 @@ from ...automation.schedule import (
     validate_timezone_name,
 )
 from ...automation.store.factory import get_automation_store
-from ...tooling import governed_tool
+from ...tooling import checks_arguments, governed_tool
 
 # Timers belong to the person at this machine: agents that serve a remote caller
 # don't get them.
 TIMER_TOOL_NAMES = ("start_timer", "list_timers", "cancel_timer")
+
+# Values a model fills in when it calls a tool nobody asked for.
+_PLACEHOLDERS = frozenset(
+    {
+        "noop",
+        "no-op",
+        "no op",
+        "none",
+        "null",
+        "nil",
+        "test",
+        "todo",
+        "tbd",
+        "placeholder",
+        "n/a",
+        "na",
+        "dummy",
+        "example",
+        "foo",
+        "bar",
+        "x",
+        "-",
+        "...",
+    }
+)
+
+
+def _is_placeholder(value: str) -> bool:
+    bare = value.casefold().strip(" .!?\"'")
+    return not bare or bare in _PLACEHOLDERS
+
 
 # Tool names registered by ``register_tools``. The automation runner strips these
 # for scheduled runs (an executing agent should do its task, not manage other
@@ -112,6 +143,37 @@ class AutomationManager:
                 normalized.append(to_val)
             return normalized
 
+        def _check_new_job(arguments: Dict[str, Any]) -> Optional[str]:
+            """Why a new job's arguments would be refused, before approval."""
+            name = str(arguments.get("name") or "").strip()
+            query = str(arguments.get("query_template") or "").strip()
+            if not name:
+                return "name is required."
+            if not query:
+                return "query_template is required: the request to run each time."
+            for label, value in (("name", name), ("query_template", query)):
+                if _is_placeholder(value):
+                    return (
+                        f"{label} {value!r} is a placeholder. Only schedule "
+                        "something the user asked for, with the request it runs."
+                    )
+            schedule = str(arguments.get("schedule_type") or "").strip().lower()
+            try:
+                tz_name = _resolve_timezone(arguments.get("timezone") or "", schedule)
+                validate_timezone_name(tz_name)
+                compute_next_run_at(
+                    schedule_type=schedule,
+                    cron_expr=str(arguments.get("cron_expr") or "").strip() or None,
+                    interval_seconds=int(arguments.get("interval_seconds") or 0)
+                    or None,
+                    tz_name=tz_name,
+                    after_utc=utcnow(),
+                )
+            except (TypeError, ValueError, RuntimeError) as exc:
+                return str(exc) or "The schedule is not valid."
+            return None
+
+        @checks_arguments(_check_new_job)
         @governed_tool(
             deterministic=False,
             side_effects=True,

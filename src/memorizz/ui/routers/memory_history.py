@@ -42,7 +42,7 @@ def _response(value):
 
 
 @router.get("/traces/memory-evolution")
-async def evolution_page(
+def evolution_page(
     request: Request, agent_id: str = "", memory_id: str = "", run_id: str = ""
 ):
     _provider()
@@ -170,7 +170,7 @@ async def evolution_data(
 
 
 @router.get("/traces/memory-history/{event_id}/record")
-async def current_memory_record(event_id: str, agent_id: str | None = None):
+def current_memory_record(event_id: str, agent_id: str | None = None):
     provider = _provider()
     history = MemoryHistory(provider)
     event = history.get_change(event_id, agent_id=agent_id, **scoped_trace_filters())
@@ -229,7 +229,7 @@ async def current_memory_record(event_id: str, agent_id: str | None = None):
 
 
 @router.get("/agents/{agent_id}/playground/context-history")
-async def context_turns(
+def context_turns(
     agent_id: str,
     memory_id: str,
     snapshot_cursor: str | None = None,
@@ -345,7 +345,7 @@ async def context_turns(
 
 
 @router.get("/agents/{agent_id}/playground/context-history/{snapshot_id}")
-async def context_snapshot(
+def context_snapshot(
     agent_id: str,
     snapshot_id: str,
     memory_id: str,

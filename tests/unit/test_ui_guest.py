@@ -330,3 +330,116 @@ def test_the_sidebar_status_lists_the_guests_agent_only(client, monkeypatch):
     )
     assert response.status_code == 200
     assert list(response.json()["agents"]) == [A]
+
+
+# ---- a live voice call ---------------------------------------------------
+
+
+def test_a_guest_may_start_and_end_a_call_on_their_own_agent_only():
+    assert guest.allows(SCOPE, "POST", f"/api/agents/{A}/voice/session")
+    assert guest.allows(SCOPE, "DELETE", f"/api/agents/{A}/voice/session/room-1")
+    assert not guest.allows(SCOPE, "POST", f"/api/agents/{B}/voice/session")
+    assert not guest.allows(SCOPE, "POST", f"/api/agents/{A}/voice/speak")
+    assert not guest.allows(SCOPE, "DELETE", f"/api/agents/{A}/voice/session/a/b")
+    writes = guest.allowed_writes(SCOPE)
+    assert f"/api/agents/{A}/voice/session" in writes
+    assert f"/api/agents/{A}/voice/session/*" in writes
+
+
+def _calls(client, monkeypatch, *, active=0):
+    from memorizz.ui.routers import voice
+    from memorizz.voice.providers import livekit
+
+    monkeypatch.setattr(
+        voice,
+        "_load",
+        lambda agent_id: SimpleNamespace(
+            **vars(client.store.agents[agent_id]), name="Agent A"
+        ),
+    )
+    monkeypatch.setattr(livekit, "active_call_count", lambda: active)
+    started = []
+
+    class Line:
+        def realtime_session(self, **kwargs):
+            started.append(kwargs)
+            return {"provider": "livekit", "session_id": "room"}
+
+    monkeypatch.setattr(voice, "_call_provider", lambda agent, **kw: Line())
+
+    def call(**body):
+        return client.post(
+            f"/api/agents/{A}/voice/session",
+            json=body,
+            cookies=GUEST,
+            headers=SAME_SITE,
+        )
+
+    return call, started
+
+
+def test_a_guests_call_is_checked_before_it_starts(client, monkeypatch):
+    call, started = _calls(client, monkeypatch)
+
+    assert call().status_code == 400  # not from a conversation
+    assert call(memory_id=f"world-{B}").status_code == 404
+    # Their own conversation passes and meets the guest's turn limit.
+    limited = call(memory_id="chat-a")
+    assert limited.status_code == 429 and limited.json()["detail"] == "Slow down."
+    assert started == []
+
+
+def test_a_guest_waits_when_every_line_is_busy(client, monkeypatch):
+    call, started = _calls(client, monkeypatch, active=99)
+
+    busy = call(memory_id="chat-a")
+
+    assert busy.status_code == 429 and "busy" in busy.json()["detail"]
+    assert started == []
+
+
+def test_a_guest_hangs_up_only_their_own_agents_calls(client, monkeypatch):
+    from memorizz.ui.routers import voice
+
+    ended = []
+    monkeypatch.setattr(voice, "_load", lambda agent_id: SimpleNamespace(voice=False))
+    monkeypatch.setattr(
+        voice,
+        "_call_provider",
+        lambda agent, **kw: SimpleNamespace(end_realtime_session=ended.append),
+    )
+    other = client.delete(
+        f"/api/agents/{A}/voice/session/memorizz-{B[:8]}-abc",
+        cookies=GUEST,
+        headers=SAME_SITE,
+    )
+    own = client.delete(
+        f"/api/agents/{A}/voice/session/memorizz-{A[:8]}-abc",
+        cookies=GUEST,
+        headers=SAME_SITE,
+    )
+
+    assert other.status_code == 404
+    assert own.status_code == 200 and ended == [f"memorizz-{A[:8]}-abc"]
+
+
+def test_each_answer_in_a_guests_call_counts_against_their_limit():
+    from memorizz.ui.routers.voice import _metered
+
+    answers = iter([None, "You have used your turns for now."])
+    scope = GuestScope(agent_id=A, before_turn=lambda: next(answers))
+    reply = _metered(lambda said: f"heard {said}", scope)
+
+    assert reply("hello") == "heard hello"
+    assert reply("again") == "You have used your turns for now."
+    # The host's calls are not metered.
+    assert _metered(len, None) is len
+
+
+def test_a_guests_call_has_the_guest_time_limit(monkeypatch):
+    from memorizz.ui.routers.voice import _call_provider
+
+    provider = _call_provider(SimpleNamespace(voice=False), max_call_seconds=90)
+
+    assert provider.config.provider == "livekit"
+    assert provider.config.option("max_call_seconds") == 90

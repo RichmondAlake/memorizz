@@ -71,7 +71,7 @@ def default_brain(agent_id: str):
 
 
 @router.get("/api/voice/status")
-async def voice_providers_status():
+def voice_providers_status():
     """Every voice provider with whether it is ready and what it can do."""
     from ...voice import DEFAULT_VOICE_PROVIDER, voice_status
 
@@ -155,9 +155,33 @@ def conversation_brain(agent_id: str, memory_id: str):
     return reply
 
 
-def _call_provider(agent: Any) -> Any:
+#: A guest's live call (a workshop key on the Simuground) ends after this
+#: many seconds. MEMORIZZ_GUEST_CALL_SECONDS overrides it.
+GUEST_CALL_SECONDS = 5 * 60
+#: Guests' live calls the server holds at once; one more is refused until a
+#: call ends. Each call's audio is handled in this process.
+#: MEMORIZZ_GUEST_MAX_CALLS overrides it.
+GUEST_MAX_CALLS = 4
+
+
+def _env_int(name: str, default: int) -> int:
+    import os
+
+    try:
+        return max(0, int(os.environ.get(name) or default))
+    except ValueError:
+        return default
+
+
+def _call_provider(agent: Any, *, max_call_seconds: Optional[int] = None) -> Any:
     """The agent's own voice when it can hold a live call; otherwise LiveKit
-    with its default voice, so any agent can be talked to."""
+    with its default voice, so any agent can be talked to.
+
+    ``max_call_seconds`` (a guest's call) always gives LiveKit, the agent's
+    own LiveKit voice when it has one, with that limit on the call.
+    """
+    from dataclasses import replace
+
     from ...voice import VoiceConfig, create_voice_provider
 
     own = None
@@ -167,9 +191,68 @@ def _call_provider(agent: Any) -> Any:
         except Exception:
             own = None
     status = own.status() if own is not None else {}
-    if status.get("ready") and status.get("realtime"):
-        return own
-    return create_voice_provider(VoiceConfig(provider="livekit"))
+    ready = bool(status.get("ready") and status.get("realtime"))
+    if max_call_seconds is None:
+        if ready:
+            return own
+        return create_voice_provider(VoiceConfig(provider="livekit"))
+    config = getattr(own, "config", None) if ready else None
+    if not isinstance(config, VoiceConfig) or config.provider != "livekit":
+        config = VoiceConfig(provider="livekit")
+    return create_voice_provider(
+        replace(
+            config,
+            options={**config.options, "max_call_seconds": int(max_call_seconds)},
+        )
+    )
+
+
+def _guest_call_limits(agent: Any, body: Any) -> Dict[str, Any]:
+    """Check a guest's request for a live call; returns how to hold it.
+
+    A guest calls inside one of their agent's conversations (or a new one),
+    within their turn limit, while the server has room for another guest
+    call; the call ends after ``GUEST_CALL_SECONDS``.
+    """
+    from ..guest import before_turn, check_memory_id
+    from .playground import _load_thread_messages
+
+    if not isinstance(body, dict) or "memory_id" not in body:
+        raise HTTPException(status_code=400, detail="Start a call from a conversation")
+    memory_id = str(body.get("memory_id") or "").strip() or str(uuid.uuid4())
+    check_memory_id(
+        agent,
+        memory_id,
+        new_ok=True,
+        exists=lambda candidate: bool(_load_thread_messages(candidate, limit=1)),
+    )
+    from ...voice.providers.livekit import active_call_count
+
+    if active_call_count() >= _env_int("MEMORIZZ_GUEST_MAX_CALLS", GUEST_MAX_CALLS):
+        raise HTTPException(
+            status_code=429,
+            detail="Every live line is busy. Try again in a few minutes, or type instead.",
+        )
+    before_turn()
+    return {
+        "memory_id": memory_id,
+        "max_call_seconds": _env_int("MEMORIZZ_GUEST_CALL_SECONDS", GUEST_CALL_SECONDS),
+    }
+
+
+def _metered(reply: Any, scope: Any) -> Any:
+    """A call's brain that asks the guest's turn limit before each answer
+    (the call runs on LiveKit's thread, outside the guest's request)."""
+    if scope is None or scope.before_turn is None:
+        return reply
+
+    def answer(said: str) -> str:
+        refused = scope.before_turn()
+        if refused:
+            return refused
+        return reply(said)
+
+    return answer
 
 
 @router.post("/api/agents/{agent_id}/voice/session")
@@ -180,6 +263,8 @@ async def agent_voice_session(agent_id: str, request: Request):
     the call is part of that playground conversation and works for an agent
     without a voice of its own. Without one it is the agent's own voice line.
     """
+    from ..guest import guest
+
     try:
         body = await request.json()
     except Exception:
@@ -187,6 +272,25 @@ async def agent_voice_session(agent_id: str, request: Request):
     try:
         agent = await asyncio.to_thread(_load, agent_id)
         name = agent.name or "the agent"
+        scope = guest()
+        if scope is not None:
+            # to_thread copies this request's context, so the checks see
+            # the guest.
+            limits = await asyncio.to_thread(_guest_call_limits, agent, body)
+            memory_id = limits["memory_id"]
+            provider = _call_provider(
+                agent, max_call_seconds=limits["max_call_seconds"]
+            )
+            details = await asyncio.to_thread(
+                lambda: provider.realtime_session(
+                    agent_id=agent_id,
+                    agent_name=name,
+                    reply=_metered(conversation_brain(agent_id, memory_id), scope),
+                )
+            )
+            details["memory_id"] = memory_id
+            details["max_call_seconds"] = limits["max_call_seconds"]
+            return details
         if isinstance(body, dict) and "memory_id" in body:
             memory_id = str(body.get("memory_id") or "").strip() or str(uuid.uuid4())
             provider = _call_provider(agent)
@@ -213,6 +317,12 @@ async def agent_voice_session(agent_id: str, request: Request):
 
 @router.delete("/api/agents/{agent_id}/voice/session/{session_id}")
 async def agent_voice_session_end(agent_id: str, session_id: str):
+    from ...voice.providers.livekit import call_room_prefix
+    from ..guest import guest
+
+    if guest() is not None and not session_id.startswith(call_room_prefix(agent_id)):
+        # A guest ends only their own agent's calls, never another's.
+        raise HTTPException(status_code=404, detail="Call not found")
     try:
         agent = await asyncio.to_thread(_load, agent_id)
         # The call may be on the agent's voice or on LiveKit's default one.

@@ -488,10 +488,13 @@ tests, tag the release, then post in #releases"). A procedure is not a fact.
 For each fact, "kind" is preference (how the user likes things done), fact
 (something true about them or their world) or event (something that happened
 or is scheduled, with its time), and "evidence" is a short phrase (at most 12
-words) copied exactly from the text. Use "user" as the entity for facts about
+words) copied exactly from the text. Today is {today}: write a relative date in
+a value ("tomorrow", "next Thursday") as the calendar date it means, while the
+evidence stays as the text says it. Use "user" as the entity for facts about
 the user, and write other names as the text writes them. Attribute names are
-short snake_case. For each procedure give a short "name", "when" it applies,
-its "steps" in order, and "evidence" copied exactly from the text.
+short snake_case. For each procedure give a short "name", "when" it applies
+(the situation alone, such as "writing an intro message"), its "steps" in
+order, and "evidence" copied exactly from the text.
 Reply with JSON only, in this shape:
 {"facts": [{"entity": "user", "entity_type": "person", "kind": "preference", "attribute": "...", "value": "...", "evidence": "..."}],
  "procedures": [{"name": "...", "when": "...", "steps": ["...", "..."], "evidence": "..."}]}
@@ -533,21 +536,38 @@ def _valid_procedure(item: Any, said: str) -> Optional[Dict[str, Any]]:
     }
 
 
+#: Words a condition can already start with: "For intro messages on Dana's
+#: behalf" reads on its own; "intro messages" needs a "When" in front.
+_CONDITION_LEAD = re.compile(
+    r"^(?:when|whenever|for|if|on|during|while|after|before|once|in|at|"
+    r"each time|every time|any time|to)\b",
+    re.IGNORECASE,
+)
+
+
+def procedure_condition(when: Any) -> str:
+    """When a stated procedure applies, as a clause that reads on its own:
+    "When the user asks to deploy", "For intro messages on Dana's behalf".
+    The extractor gives the condition bare or with its own leading word;
+    either way it gets exactly one. Empty when no condition was given."""
+    text = " ".join(str(when or "").split()).rstrip(".").strip()
+    if not text:
+        return ""
+    if not _CONDITION_LEAD.match(text):
+        return f"When {text}"
+    return text[0].upper() + text[1:]
+
+
 def procedure_text(procedure: Mapping[str, Any]) -> str:
     """A stated procedure as one self-contained note."""
     steps = " ".join(
         f"{number}. {step.rstrip('.')}."
         for number, step in enumerate(procedure.get("steps") or [], 1)
     )
-    when = re.sub(
-        r"^(?:when|whenever)\s+",
-        "",
-        str(procedure.get("when") or "").strip().rstrip("."),
-        flags=re.IGNORECASE,
-    )
+    when = procedure_condition(procedure.get("when"))
     head = f"Procedure: {procedure.get('name')}"
     if when:
-        head += f" (when {when})"
+        head += f" ({when[0].lower()}{when[1:]})"
     return f"{head}. {steps}".strip()
 
 
@@ -564,6 +584,7 @@ def extract_memories(
     event) and ``procedures`` (how the user wants a kind of task done). Each
     rests on a phrase copied from the text; facts already stored are left
     out (the consolidation pass's guards)."""
+    from .._time import local_now, spoken_date
     from ..learning.consolidation import (
         MemoryConsolidator,
         _normalized,
@@ -574,7 +595,8 @@ def extract_memories(
     known, known_values, known_lines = known_facts(records)
     reply = _parse_json(
         generate(
-            _FACTS_PROMPT.replace("{known}", "\n".join(known_lines))
+            _FACTS_PROMPT.replace("{today}", spoken_date(local_now()))
+            .replace("{known}", "\n".join(known_lines))
             .replace("{source}", source)
             .replace("{text}", text[:4000])
         )
@@ -954,6 +976,7 @@ __all__ = [
     "extract_facts_in_parts",
     "extract_memories",
     "extract_memories_in_parts",
+    "procedure_condition",
     "procedure_text",
     "file_entity_facts",
     "place",

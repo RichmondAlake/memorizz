@@ -18,7 +18,7 @@ def _unrestricted() -> None:
 
 
 @router.get("/api/timers")
-async def list_timers():
+def list_timers():
     _unrestricted()
     return {"timers": timers.listed()}
 

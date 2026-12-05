@@ -83,8 +83,11 @@ Then either:
   * title: short 3–80 character label
   * predicted_situation: concise statement of what is likely to happen or be needed next
   * message: friendly 1–2 sentence explanation of why this is helpful right now
-  * action_description: complete, self-contained instruction the assistant can execute
-    (include concrete places, dates, names, items — not a bare tool name)
+  * action_description: complete, self-contained instruction for what the assistant
+    itself will do with its tools (include concrete places, dates, names, items — not a
+    bare tool name). When the next step is one only the user can take in person
+    (attend, meet, call, approach someone), describe the preparation the assistant
+    will do for it, such as a shortlist, an opening line or a brief, not the step itself
   * source_memory_ids: non-empty list of EXACT source IDs returned by read_seeds,
     read_memory, or connected sources (no fabricated IDs; no sources = rejected)
   * seed_memory_id: the primary seed ID from read_seeds
@@ -133,7 +136,13 @@ TASK_CLOCK = (
 )
 TASK_PREDICT = " Also check recurring user habits via read_behaviour."
 
-ACT_PREFIX = "Carry out this prospected action, which {who}:\n\n"
+ACT_PREFIX = (
+    "Carry out this prospected action, which {who}. Do the parts you can do "
+    "with your tools. A part only the user can do in person (attend, meet, "
+    "call, approach someone) is theirs: don't refuse it, prepare what they "
+    "need for it instead (a shortlist, an opening line, a brief) and say "
+    "what is left for them to do:\n\n"
+)
 
 _BASE_READS = {"seeds", "memory", "capabilities", "history"}
 _READ_TOOL_NAMES = {

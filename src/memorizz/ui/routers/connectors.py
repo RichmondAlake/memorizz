@@ -240,7 +240,7 @@ def _created(record: Dict[str, Any], agent_ids: List[str]) -> Dict[str, Any]:
 
 
 @router.get("/api/connectors")
-async def api_connectors():
+def api_connectors():
     records = connectors.load()
     statuses = connectors.manager().connection_status().get("servers", [])
     return {"ok": True, "connectors": records, "status": statuses}
@@ -491,7 +491,7 @@ async def api_connector_merge(name: str, request: Request):
 
 
 @router.get("/mcp")
-async def mcp_moved(request: Request):
+def mcp_moved(request: Request):
     """MCP connections became Connectors; old links (and sign-ins) land here."""
     params = dict(request.query_params)
     agent_id = params.pop("agent_id", None)

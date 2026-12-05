@@ -40,6 +40,7 @@ from typing import (
     Union,
 )
 
+from .._time import local_now, now_for_prompt
 from ..approval import (
     ApprovalRequired,
     ApprovalResumeResult,
@@ -103,6 +104,7 @@ from ..tooling import (
     ToolOutcomeStatus,
     ToolResult,
     ToolResultPolicy,
+    argument_refusal,
     governed_tool,
     invocation_error_code,
     normalize_tool_result,
@@ -547,6 +549,8 @@ class MemAgent:
     # the user's message does not write the same facts again.
     _turn_entity_tool_writes = _ContextLocal(list)
     _cache_bypass_reason = _ContextLocal()
+    # Why the preflight skipped this turn's cache lookup (None: it didn't).
+    _turn_cache_lookup_bypass = _ContextLocal()
     # Set when the turn's answer is a failure message (provider error,
     # exhausted loop); run/run_stream then neither cache nor record it.
     _interaction_error_code = _ContextLocal()
@@ -2772,6 +2776,17 @@ class MemAgent:
                 "limit, even if earlier conversation said so."
             )
 
+        # The model has no clock of its own: without this it keeps "next
+        # Thursday" as said and cannot tell later whether it has passed. Here
+        # in the per-turn block, not the system prompt, so the cached prefix
+        # stays the same from turn to turn.
+        sections.append(
+            "Current date and time: "
+            + now_for_prompt(self._owner_time_zone(request_context))
+            + '. Work out relative dates ("tomorrow", "next Thursday") from '
+            "it, and write them as calendar dates in anything you save."
+        )
+
         if request_context:
             visible_request_context = dict(request_context)
             # The typed block above is already rendered with its own authority
@@ -2794,6 +2809,21 @@ class MemAgent:
             )
 
         return "\n\n".join(sections)
+
+    def _owner_time_zone(
+        self, request_context: Optional[Dict[str, Any]] = None
+    ) -> Optional[str]:
+        """The time zone a turn is told the date in: one the host passes for
+        this request (``{"timezone": "Europe/London"}``), else the agent's
+        ``default_timezone``; None leaves it to ``MEMORIZZ_DEFAULT_TIMEZONE``
+        or this machine's."""
+        if isinstance(request_context, dict):
+            for key in ("timezone", "time_zone"):
+                value = request_context.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+        zone = getattr(self, "default_timezone", None)
+        return zone.strip() if isinstance(zone, str) and zone.strip() else None
 
     def _record_memory_chars(self, source: str, content: Any) -> None:
         # Count already-rendered text only: no tokenizer, re-rendering, payload
@@ -7241,6 +7271,7 @@ class MemAgent:
         cache_lookup_bypass = self._semantic_cache_preflight_bypass(
             query, user_id=user_id
         )
+        self._turn_cache_lookup_bypass = cache_lookup_bypass
         if not self.cache_manager.enabled:
             self._emit_cache_decision_trace("disabled", cache_metadata)
         elif cache_lookup_bypass:
@@ -7371,7 +7402,10 @@ class MemAgent:
         # A turn that stopped for approval stores a short waiting note, not
         # the proposal payload: resume_approval puts the outcome in its place.
         recorded = self._approval_pause_note(response) or response
-        if self.cache_manager.enabled:
+        # A turn whose lookup the preflight skipped is not written either: a
+        # question like it would skip the lookup again, so the entry could
+        # never be served and would only cost an embedding and a write.
+        if self.cache_manager.enabled and not self._turn_cache_lookup_bypass:
             if session:
                 session.persistence["cache"] = "unknown"
             self.cache_manager.cache_response(
@@ -10583,6 +10617,27 @@ class MemAgent:
                     and policy.get("requires_approval")
                     and not self._approval_execution_active
                 ):
+                    # The tool's own check of its arguments, before anyone is
+                    # asked to approve: a call it would refuse ("noop") goes
+                    # back to the model and the turn goes on, instead of
+                    # pausing every other call of the turn for an approval.
+                    try:
+                        checked = self.tool_manager.get_tool_callable(logical_tool_name)
+                    except Exception:
+                        checked = None
+                    refusal = argument_refusal(checked, logical_arguments)
+                    if refusal:
+                        result = {
+                            "ok": False,
+                            "error_code": "invalid_arguments",
+                            "error": refusal,
+                        }
+                        error_message = refusal
+                if (
+                    result is None
+                    and policy.get("requires_approval")
+                    and not self._approval_execution_active
+                ):
                     from ..prospection.guard import active_guard as _active_guard
                     from ..tool_context import get_tool_context
 
@@ -13329,6 +13384,10 @@ class MemAgent:
         if self._internet_access_tools_registered:
             return
 
+        # Both read the web and change nothing, so prospection rates them
+        # Tier 0 (read-only) rather than as unstated Tier 1 writes. Their
+        # results change from one call to the next.
+        @governed_tool(deterministic=False, side_effects=False, domains=("internet",))
         def internet_search(query: str, max_results: int = 5) -> Any:
             """Search the public internet for up-to-date information."""
             try:
@@ -13373,6 +13432,7 @@ class MemAgent:
                 logger.error("internet_search failed: %s", exc)
                 return self._handle_internet_access_error(str(exc))
 
+        @governed_tool(deterministic=False, side_effects=False, domains=("internet",))
         def open_web_page(url: str) -> Any:
             """Fetch and summarize the contents of a website."""
             try:
@@ -15828,7 +15888,7 @@ class MemAgent:
         is off. Returns a receipt: ``stored``, ``memory_type``, the ids
         written and the router's answer with its ``reason``.
         """
-        from .memory_routing import MemoryRoutingConfig
+        from .memory_routing import MemoryRoutingConfig, clean_text
 
         if self.memory_routing.enabled:
             config = self.memory_routing
@@ -15837,6 +15897,10 @@ class MemAgent:
         memory_id = MemAgent._host_memory_id(self, memory_id)
         if memory_id is None:
             memory_id = self._create_memory_id()
+        # The same reading a message gets in a turn: the extraction gate
+        # sends a stated procedure straight to procedure filing. Its "worth
+        # keeping" score is not applied here; the caller asked to keep this.
+        gate = self._extraction_gate(clean_text(text)) if clean_text(text) else None
         return self._file_routed(
             text,
             config=config,
@@ -15847,7 +15911,101 @@ class MemAgent:
             sealed=self._active_retrieval_policy().is_sealed,
             fallback="knowledge_base",
             source=source,
+            gate=gate,
         )
+
+    def add_knowledge(
+        self,
+        source: Union[str, "os.PathLike[str]"],
+        *,
+        namespace: Optional[str] = None,
+        user_id: Optional[str] = None,
+        chunking_strategy: Any = "fixed",
+        chunk_size: Optional[int] = None,
+        chunk_overlap: Optional[int] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        embeddings: str = "required",
+    ) -> str:
+        """Put a document in this agent's knowledge base and keep it there.
+
+        ``source`` is the text itself, or a path to a file (a ``Path``, or a
+        string naming a file that exists: PDFs, Markdown, text, CSV, JSON,
+        HTML and code). It is chunked and embedded, attached to the agent
+        and the agent saved, so ``knowledge_base_lookup`` and recall find it
+        from the next turn on. Unlike ``remember``, no router decides where
+        it goes. Knowledge-base recall is turned on for the agent if it was
+        off. ``namespace`` defaults to the file name (``"notes"`` for
+        text). ``embeddings`` is passed to the knowledge base as given
+        (``"required"``: a chunk that cannot be embedded fails the call).
+        Returns the ``knowledge_base_id``;
+        ``KnowledgeBase.detach_from_agent`` takes it off again.
+        """
+        from ..long_term.semantic.knowledge_base import (
+            DEFAULT_CHUNK_OVERLAP,
+            DEFAULT_CHUNK_SIZE,
+            KnowledgeBase,
+        )
+
+        if self.memory_provider is None:
+            raise ValueError("Adding knowledge needs a memory provider")
+        path: Optional[Path] = None
+        if isinstance(source, os.PathLike):
+            path = Path(source)
+            if not path.is_file():
+                raise FileNotFoundError(f"No file at {path}")
+        elif isinstance(source, str):
+            text = source.strip()
+            if not text:
+                raise ValueError("Give the text or a file to add")
+            if "\n" not in text and len(text) < 1024:
+                try:
+                    candidate = Path(text).expanduser()
+                    if candidate.is_file():
+                        path = candidate
+                except (OSError, ValueError):
+                    pass
+        else:
+            raise TypeError("source must be text or a path to a file")
+
+        knowledge = KnowledgeBase(self.memory_provider)
+        options: Dict[str, Any] = {
+            "chunking_strategy": chunking_strategy,
+            "chunk_size": int(chunk_size) if chunk_size else DEFAULT_CHUNK_SIZE,
+            "chunk_overlap": (
+                int(chunk_overlap)
+                if chunk_overlap is not None
+                else DEFAULT_CHUNK_OVERLAP
+            ),
+            "user_id": user_id,
+            "metadata": {
+                **dict(metadata or {}),
+                "agent_id": self.agent_id,
+                "source": "add_knowledge",
+            },
+            "embeddings": embeddings,
+        }
+        if path is not None:
+            knowledge_base_id = knowledge.ingest_file(path, namespace, **options)
+        else:
+            knowledge_base_id = knowledge.ingest_knowledge(
+                source, namespace or "notes", **options
+            )
+        if not (knowledge.last_ingest or {}).get("chunks"):
+            raise ValueError("That source has no text to add")
+        changed = False
+        attached = list(self.knowledge_base_ids or [])
+        if knowledge_base_id not in attached:
+            self.knowledge_base_ids = attached + [knowledge_base_id]
+            changed = True
+        recalled = self.active_memory_types
+        if recalled is not None and MemoryType.KNOWLEDGE_BASE not in recalled:
+            # Attached but not recalled, only knowledge_base_lookup would
+            # reach it: turn knowledge-base recall on with it.
+            recalled.append(MemoryType.KNOWLEDGE_BASE)
+            changed = True
+        if changed:
+            self.save()
+        return knowledge_base_id
 
     def _host_memory_id(
         self, memory_id: Optional[str], *, fallback: bool = True
@@ -15942,7 +16100,12 @@ class MemAgent:
                 logger.warning("Memory routing failed: %s", exc)
                 answer = None
         placement = place(answer, config, allowed=tuple(allowed), fallback=fallback)
-        if (
+        # A memory asked for by name (``remember``) that the router was unsure
+        # of, or sent to a store the agent does not file, may still state a
+        # procedure: the procedure reader is asked before it falls back to
+        # the knowledge base, as a turn's message is.
+        unsure = fallback is not None and not placement.get("applied")
+        if unsure or (
             placement.get("routed_to") == "skillbox"
             and float(placement.get("confidence") or 0.0) >= config.min_confidence
         ):
@@ -16282,9 +16445,11 @@ class MemAgent:
         """A stated procedure as an active skill of this user; a skill of the
         same name stated before is deprecated (kept, no longer recalled)."""
         from ..long_term.procedural.skillbox import Skill, SkillStatus
+        from .memory_routing import procedure_condition
 
         name = procedure["name"]
         when = str(procedure.get("when") or "").strip()
+        condition = procedure_condition(when)
         previous = [
             skill
             for skill in self.skillbox.list_skills(statuses=(SkillStatus.ACTIVE,))
@@ -16292,7 +16457,7 @@ class MemAgent:
         ]
         skill = Skill(
             name=name,
-            description=(f"When {when}" if when else name)[:400],
+            description=(condition or name)[:400],
             content=text,
             queries=[item for item in (when, procedure.get("evidence")) if item],
             agent_id=self.agent_id,
@@ -17719,7 +17884,17 @@ class MemAgent:
         preflight closes the other boundary: a semantically similar cached
         read must not prevent a newly requested mutation from reaching the
         model and its durable approval gate.
+
+        The agent's own memory tools (domain ``memory`` only: ``remember``,
+        ``update_persona``, the entity tools, memory reads) don't count. They
+        are offered on nearly every turn of an agent with memory, so they
+        predict nothing about this request, and they are bookkeeping, not an
+        action that needs the approval gate. A turn that did call one is
+        still never cached (admission), so only answers given without them
+        are served.
         """
+        from ..prospection.guard import INTERNAL_DOMAINS
+
         # A cached string cannot prove that a tool was executed in this turn.
         # Policies requiring fresh tool evidence therefore bypass lookup.
         if self.completion_policy.enabled and self.completion_policy.require_tool_calls:
@@ -17736,6 +17911,15 @@ class MemAgent:
             return None
         for tool_name in candidates:
             policy = dict(manager.get_tool_policy(tool_name) or {})
+            domains = {str(item) for item in policy.get("domains") or ()}
+            # Only the agent's own memory: a tool that also reaches the web
+            # (exa_save_webset_to_memory) still counts.
+            if (
+                domains
+                and domains <= INTERNAL_DOMAINS
+                and not policy.get("requires_approval")
+            ):
+                continue
             if policy.get("side_effects") or policy.get("requires_approval"):
                 return "side_effecting_tool_candidate"
             if policy.get("deterministic") is False:
@@ -17792,6 +17976,9 @@ class MemAgent:
             "completion_policy": self._fingerprint(self.completion_policy.to_dict()),
             "data_version": str(data_version),
             "request_context": request_context_fingerprint,
+            # Each turn is told today's date, so an answer is reused on the
+            # day it was given only ("what's on tomorrow?").
+            "date": local_now(self._owner_time_zone(context)).date().isoformat(),
         }
         if self._active_retrieval_policy().is_sealed and self._current_thread_id:
             # A sealed thread's answers are reused inside that thread only,

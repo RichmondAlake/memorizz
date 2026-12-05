@@ -68,6 +68,11 @@ timezone can't be read, as on Windows or in some containers. Otherwise an agent
 working for the person at this machine uses this machine's. An invalid timezone
 fails before the job is stored.
 
+When the model creates a job, its arguments are checked before anyone is asked
+to approve it: a placeholder name or task ("noop", "test", "untitled"), a
+missing task, an unknown timezone or a schedule that does not parse is refused
+with the reason, so a mistaken call never reaches the approval prompt.
+
 Query templates support `{today_iso}`, `{scheduled_for_iso}`, `{now_utc_iso}`,
 and `{timezone}`. Treat the template as persistent instructions: review it for
 prompt injection, excessive authority, secrets, and unstable external data.

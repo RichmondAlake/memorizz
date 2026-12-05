@@ -259,6 +259,19 @@ The default UI is a localhost development tool. Set authentication, HTTPS,
 read-only mode, redaction, and network controls before inspecting production
 data.
 
+## UI server
+
+| Variable | Purpose |
+|---|---|
+| `MEMORIZZ_UI_THREADS` | Threads for background work such as agent turns (default 64) |
+| `MEMORIZZ_UI_SLOW_REQUEST_MS` | Log a request slower than this, by path (default 2000; `0` turns it off) |
+| `MEMORIZZ_UI_LOOP_STALL_S` | Log what held the server's event loop when it stalls this long (default 1; `0` turns it off) |
+| `MEMORIZZ_GUEST_CALL_SECONDS` | Length limit of a playground guest's live voice call (default 300) |
+| `MEMORIZZ_GUEST_MAX_CALLS` | Live calls the server holds before a guest's new call is refused (default 4) |
+
+Static files are cached by browsers: those linked with a `?v=` version for a
+day, the rest checked on every use.
+
 ## Inspect resolved state
 
 ```bash

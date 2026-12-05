@@ -235,7 +235,7 @@ def trace_capabilities(request):
 
 
 @router.get("/traces/capabilities.json")
-async def capabilities(request: Request):
+def capabilities(request: Request):
     require_trace_permission("trace.read")
     return JSONResponse({"capabilities": trace_capabilities(request)})
 
@@ -261,7 +261,7 @@ async def _hook(callback, *args):
 
 
 @router.get("/traces/find.json")
-async def find_incident(
+def find_incident(
     request: Request,
     q: str = "",
     agent_id: str | None = None,
@@ -357,7 +357,7 @@ async def resolve_account(request: Request, lookup: AccountLookup):
 
 
 @router.get("/traces/inspect.json")
-async def inspect_lineage(
+def inspect_lineage(
     request: Request,
     agent_id: str,
     root_trace_id: str,

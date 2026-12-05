@@ -53,15 +53,10 @@ class SQLSpanIndex(SpanIndex):
         columns = ", ".join(values)
         binds = ", ".join(":" + key for key in values)
         if self.oracle:
-            import oracledb
+            from ..memory_provider.oracle.binds import bind_clobs
 
-            clobs = {
-                key: oracledb.DB_TYPE_CLOB
-                for key in ("payload", "preview")
-                if key in values
-            }
-            if clobs:
-                cursor.setinputsizes(**clobs)
+            # Long text as temporary LOBs (python-oracledb 26, ORA-24816).
+            values = bind_clobs(cursor, values, ("payload", "preview"))
         cursor.execute(
             f"INSERT INTO {self.table(table)} ({columns}) VALUES ({binds})", values
         )

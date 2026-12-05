@@ -322,7 +322,7 @@ def stop_active_eval_run_processes() -> None:
 
 
 @router.get("/evalground", response_class=HTMLResponse)
-async def evalground(request: Request):
+def evalground(request: Request):
     """Show the Evalground benchmark runner."""
     if not _state["provider"]:
         return RedirectResponse(url="/connect", status_code=302)
@@ -1114,13 +1114,13 @@ async def evalground_start_run(
 
 
 @router.get("/evalground/runs/active")
-async def evalground_active_run():
+def evalground_active_run():
     """Return the most recent active Evalground run, if one exists."""
     return {"run": _get_latest_active_eval_run()}
 
 
 @router.get("/evalground/runs/{run_id}")
-async def evalground_run_status(run_id: str, after: int = 0):
+def evalground_run_status(run_id: str, after: int = 0):
     """Return incremental logs and status for an Evalground run."""
     snapshot = _get_eval_run_delta(run_id, after=after)
     if not snapshot:

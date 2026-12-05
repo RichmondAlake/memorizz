@@ -263,7 +263,7 @@ def _capture_enabled(agent: Any) -> Optional[bool]:
 
 
 @router.get("/learning-control-plane", response_class=HTMLResponse)
-async def learning_control_plane_page(
+def learning_control_plane_page(
     request: Request,
     agent_id: Optional[str] = None,
     memory_id: Optional[str] = None,

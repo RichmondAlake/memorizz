@@ -61,7 +61,7 @@ def _serialize_agent(agent) -> Dict[str, Any]:
 
 
 @router.get("/status")
-async def api_status():
+def api_status():
     """Get current connection status."""
     return {
         "connected": _state["provider"] is not None,
@@ -71,7 +71,7 @@ async def api_status():
 
 
 @router.get("/agents")
-async def api_list_agents():
+def api_list_agents():
     """API endpoint to list all agents."""
     if not _state["provider"]:
         raise HTTPException(status_code=400, detail="Not connected")
@@ -89,7 +89,7 @@ async def api_list_agents():
 
 
 @router.get("/agents/{agent_id}")
-async def api_get_agent(agent_id: str):
+def api_get_agent(agent_id: str):
     """API endpoint to get agent details."""
     if not _state["provider"]:
         raise HTTPException(status_code=400, detail="Not connected")

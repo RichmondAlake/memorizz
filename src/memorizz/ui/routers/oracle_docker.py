@@ -21,7 +21,7 @@ router = APIRouter(prefix="/api/docker/oracle", tags=["oracle-docker"])
 
 
 @router.get("/status")
-async def docker_oracle_status():
+def docker_oracle_status():
     """Report discovered Oracle containers and their state.
 
     Returns all containers using a gvenzl/oracle-free image (not just the
@@ -56,7 +56,7 @@ async def docker_oracle_status():
 
 
 @router.get("/runtime")
-async def docker_oracle_runtime():
+def docker_oracle_runtime():
     """Report whether a container runtime is available on the host.
 
     Used by the connect page when /status returns docker-unavailable so the UI
@@ -110,7 +110,7 @@ async def docker_oracle_start(container_name: str = Form(...)):
 
 
 @router.get("/logs/stream")
-async def docker_oracle_logs_stream(name: Optional[str] = None, tail: int = 200):
+def docker_oracle_logs_stream(name: Optional[str] = None, tail: int = 200):
     """Server-Sent Events stream of ``docker logs -f`` for a container.
 
     Used by the create-modal so users see live Oracle startup output (pull

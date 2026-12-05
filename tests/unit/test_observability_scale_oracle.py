@@ -145,8 +145,17 @@ def test_oracle_queries_are_bound_compound_and_clob_aware():
     assert "event_key <" in sql
     assert params["page_size"] == 251
     assert rows[0]["metadata"] == {"event_id": "event"}
-    index._insert(cursor, "obs_spans", {"payload": "x" * 50000})
-    assert "payload" in cursor.setinputsizes.call_args.kwargs
+    # Long text goes as a temporary LOB (python-oracledb 26 refuses it under
+    # a CLOB input size, ORA-24816); short text keeps the CLOB input size.
+    index._insert(cursor, "obs_spans", {"payload": "x" * 50000, "preview": "short"})
+    import oracledb
+
+    cursor.connection.createlob.assert_called_once_with(
+        oracledb.DB_TYPE_CLOB, "x" * 50000
+    )
+    bound = cursor.execute.call_args.args[1]
+    assert bound["payload"] is cursor.connection.createlob.return_value
+    assert cursor.setinputsizes.call_args.kwargs == {"preview": oracledb.DB_TYPE_CLOB}
     with pytest.raises(ValueError):
         OracleSpanIndex(
             SimpleNamespace(config=SimpleNamespace(schema="unsafe;DROP", user="user"))

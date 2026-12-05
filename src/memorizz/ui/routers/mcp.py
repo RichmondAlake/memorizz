@@ -167,7 +167,7 @@ async def api_mcp_attach_preset(agent_id: str, preset: str, request: Request):
 
 
 @router.get("/api/mcp/agents/{agent_id}/servers")
-async def api_mcp_servers(agent_id: str):
+def api_mcp_servers(agent_id: str):
     agent = _load_agent(agent_id)
     manager = _manager(agent_id, agent)
     return {
@@ -235,9 +235,7 @@ async def api_mcp_call_tool(agent_id: str, server_name: str, request: Request):
 
 
 @router.get("/api/mcp/agents/{agent_id}/approvals")
-async def api_mcp_approvals(
-    agent_id: str, status: Optional[str] = None, limit: int = 100
-):
+def api_mcp_approvals(agent_id: str, status: Optional[str] = None, limit: int = 100):
     manager = _manager(agent_id, _load_agent(agent_id))
     approvals = manager.list_tool_call_approvals(status=status, limit=limit)
     return {"ok": True, "count": len(approvals), "approvals": approvals}
@@ -372,7 +370,7 @@ _OAUTH_DONE_PAGE = """<!doctype html>
 
 
 @router.get("/mcp/oauth/done", response_class=HTMLResponse)
-async def mcp_oauth_done():
+def mcp_oauth_done():
     """Where a sign-in opened in its own window ends: it tells the page that
     opened it (the playground) how the sign-in went, then closes."""
     return HTMLResponse(
@@ -382,7 +380,7 @@ async def mcp_oauth_done():
 
 
 @router.get("/api/mcp/oauth/handoff")
-async def api_mcp_oauth_handoff():
+def api_mcp_oauth_handoff():
     """Tells a terminal sign-in that this app passes its callback on."""
     return {"ok": True, "handoff": True}
 

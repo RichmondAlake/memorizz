@@ -74,7 +74,10 @@ def test_build_prompt_messages_injects_request_context_block(memagent_with_mocks
 def test_build_prompt_messages_without_request_context_is_unchanged(
     memagent_with_mocks,
 ):
-    """No request_context => no extra system message; legacy contract intact."""
+    """No request_context => no extra system message; legacy contract intact.
+
+    The user turn carries only the context block every turn has (today's
+    date), ahead of the query."""
     agent = memagent_with_mocks
 
     messages = agent._build_prompt_messages(
@@ -88,7 +91,10 @@ def test_build_prompt_messages_without_request_context_is_unchanged(
     assert messages[0]["role"] == "system"
     assert messages[0]["content"] == "MAIN SYSTEM PROMPT"
     assert messages[-1]["role"] == "user"
-    assert messages[-1]["content"] == "hello"
+    context, query = messages[-1]["content"].split("</memorizz:context>\n\n")
+    assert query == "hello"
+    assert context.startswith("<memorizz:context>\nCurrent date and time: ")
+    assert "REQUEST CONTEXT" not in context
 
 
 def test_build_prompt_messages_empty_request_context_skipped(memagent_with_mocks):

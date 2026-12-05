@@ -320,7 +320,7 @@ def _step_event_id(trace_events: List[Dict[str, Any]], step: str) -> Optional[st
 
 
 @router.get("/observability")
-async def observability_redirect(request: Request):
+def observability_redirect(request: Request):
     """Backwards-compatible redirect to traces page."""
     query = request.url.query
     suffix = f"?{query}" if query else ""
@@ -921,7 +921,7 @@ def _inspection_context(request, **values):
 
 @router.get("/traces/health", response_class=HTMLResponse)
 @router.get("/traces/health.json", response_class=JSONResponse)
-async def trace_health_page(
+def trace_health_page(
     request: Request,
     agent_id: Optional[str] = None,
     thread_id: Optional[str] = None,
@@ -1046,7 +1046,7 @@ async def trace_health_page(
 
 @router.get("/traces/compare", response_class=HTMLResponse)
 @router.get("/traces/compare.json", response_class=JSONResponse)
-async def trace_compare_page(
+def trace_compare_page(
     request: Request,
     agent_id: Optional[str] = None,
     baseline_root: Optional[str] = None,
@@ -1142,7 +1142,7 @@ async def trace_compare_page(
 
 
 @router.get("/traces/analysis.json", response_class=JSONResponse)
-async def trace_analysis_export(
+def trace_analysis_export(
     request: Request,
     agent_id: str,
     thread_id: Optional[str] = None,
@@ -1258,7 +1258,7 @@ async def trace_analysis_export(
 
 
 @router.get("/traces/events.json", response_class=JSONResponse)
-async def trace_events_page(
+def trace_events_page(
     request: Request,
     store: str = "trace",
     view: str = "events",
@@ -1548,7 +1548,7 @@ def _compact_turn_details(details: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @router.get("/api/agents/{agent_id}/playground/traces", response_class=JSONResponse)
-async def playground_compact_traces(
+def playground_compact_traces(
     request: Request,
     agent_id: str,
     memory_id: Optional[str] = None,
