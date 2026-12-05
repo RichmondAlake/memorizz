@@ -218,15 +218,15 @@ def test_for_a_guest_the_ui_is_read_only_and_shows_no_store_details():
     from memorizz.ui.connection import connection_header
     from memorizz.ui.security import trace_content_mode, ui_read_only
 
-    _state["connection_info"] = {"path": "/srv/secret/store"}
     token = guest.current_guest.set(SCOPE)
     try:
-        header = connection_header()
-        assert ui_read_only() is True
-        assert trace_content_mode() == "redacted"
+        # Other tests share _state: change it only for this one.
+        with patch.dict(_state, {"connection_info": {"path": "/srv/secret/store"}}):
+            header = connection_header()
+            assert ui_read_only() is True
+            assert trace_content_mode() == "redacted"
     finally:
         guest.current_guest.reset(token)
-        _state.pop("connection_info", None)
     assert header["read_only"] and header["restricted"]
     assert header["target"] == "" and header["href"] is None
     assert header["read_only_tooltip"] == "Not available in the lab."
