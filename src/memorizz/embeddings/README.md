@@ -16,9 +16,12 @@ src/memorizz/embeddings/
 ├── ollama/              # Ollama provider package
 │   ├── __init__.py      # Package exports
 │   └── provider.py      # Ollama embedding implementation
-└── voyageai/            # VoyageAI provider package
+├── voyageai/            # VoyageAI provider package
+│   ├── __init__.py      # Package exports
+│   └── provider.py      # VoyageAI embedding implementation (text, multimodal, contextualized)
+└── assetfeed/           # AssetFeed provider package
     ├── __init__.py      # Package exports
-    └── provider.py      # VoyageAI embedding implementation (text, multimodal, contextualized)
+    └── provider.py      # AssetFeed embedding implementation
 ```
 
 This organization makes it easy to:
@@ -50,6 +53,13 @@ This organization makes it easy to:
 - **Privacy**: Requires API calls to VoyageAI
 - **Cost**: Pay per embedding
 - **Special Features**: Multimodal (text+images) and contextualized chunk embeddings
+
+### AssetFeed Embeddings
+- **Model**: `assetfeed/assetfeed-embed-v1` ([details](https://assetfeed.com/models/embeddings))
+- **Configurable dimensions**: Yes, 1024 (default), 512 or 256; `dimensions` is sent to the API only when set
+- **Batching**: up to 64 texts per request; larger batches are split into several requests
+- **Queries and documents**: `input_type` is passed to the API as `"query"` or `"document"`, so `get_query_embedding` embeds queries as queries. Queries are truncated at 512 tokens, documents at 1024
+- **API key**: `api_key` in the config or the `ASSETFEED_API_KEY` environment variable ([create one](https://assetfeed.com/api-keys), [pricing](https://assetfeed.com/pricing))
 
 ## Quick Start
 
@@ -87,6 +97,15 @@ configure_embeddings(
         "model": "voyage-3.5",
         "output_dimension": 512,
         "api_key": "your-voyage-api-key"  # Optional if using env var
+    }
+)
+
+# Or configure AssetFeed embeddings
+configure_embeddings(
+    provider="assetfeed",
+    config={
+        "dimensions": 512,
+        "api_key": "your-assetfeed-api-key"  # Optional if ASSETFEED_API_KEY is set
     }
 )
 ```
