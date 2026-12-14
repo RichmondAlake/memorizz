@@ -143,7 +143,7 @@ SETTINGS_SECTIONS = [
     },
     {
         "title": "LLM & embeddings",
-        "description": "Keys used by OpenAI, Anthropic, Google Gemini, Azure OpenAI, OpenRouter, Ollama, Voyage AI, and Hugging Face integrations.",
+        "description": "Keys used by OpenAI, Anthropic, Google Gemini, Azure OpenAI, OpenRouter, Liquid AI, Ollama, Voyage AI, and Hugging Face integrations.",
         "fields": [
             {
                 "env": "OPENAI_API_KEY",
@@ -174,6 +174,12 @@ SETTINGS_SECTIONS = [
                 "label": "OpenRouter API key",
                 "placeholder": "sk-or-...",
                 "hint": "One key for the models OpenRouter serves.",
+            },
+            {
+                "env": "LIQUID_API_KEY",
+                "label": "Liquid AI API key",
+                "placeholder": "liquid_...",
+                "hint": "For Liquid's LFM3 models and its hosted d1 decision models. Create one in the Liquid Console.",
             },
             {
                 "env": "OLLAMA_HOST",
@@ -266,6 +272,7 @@ SETTINGS_SECTIONS = [
                     {"value": "huggingface", "label": "HuggingFace"},
                     {"value": "mlx", "label": "MLX (Apple Silicon)"},
                     {"value": "openrouter", "label": "OpenRouter"},
+                    {"value": "liquid", "label": "Liquid AI"},
                     {
                         "value": "local-openai",
                         "label": "Local OpenAI-compatible (llama.cpp / LM Studio)",

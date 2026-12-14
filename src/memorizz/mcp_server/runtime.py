@@ -86,6 +86,7 @@ _CREATABLE_LLM_PROVIDERS = {
     "azure",
     "gemini",
     "huggingface",
+    "liquid",
     "mlx",
     "ollama",
     "openai",

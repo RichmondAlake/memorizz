@@ -5,7 +5,7 @@ them back in the memory layer:
 
 | Model | What it does in MemoRizz | Trained on |
 |---|---|---|
-| **Decision model** (System One) | Answers a typed question about a piece of state with a calibrated probability per option: which memory store an item belongs in, whether a candidate memory is relevant | an embedding model (EmbeddingGemma 2, Qwen3-Embedding) or a small LM (Qwen3-0.6B) |
+| **Decision model** (System One) | Answers a typed question about a piece of state with a calibrated probability per option: which memory store an item belongs in, whether a candidate memory is relevant | an embedding model (EmbeddingGemma 2, Qwen3-Embedding) or a small LM (Qwen3-0.6B, Liquid LFM3 1.7B) |
 | **Embedding model** | Puts each query near the memory that answers it | EmbeddingGemma 2, Qwen3-Embedding |
 | **Reranker** | Scores (query, memory) pairs so the best evidence ranks first | cross-encoders (MiniLM, GTE ModernBERT, BGE v2 m3) |
 
@@ -63,6 +63,16 @@ Two backbones:
   question and lettered options in one prompt; the option letters'
   next-token logits are the scores. Options are shuffled during training,
   and evaluation reports how often reversing their order flips the answer.
+
+The small LMs to start from are Qwen3 0.6B and Liquid's LFM3 1.7B
+(`LiquidAI/LFM3-1.7B`). LFM3 is read with its reasoning switched off, so the answer
+slot comes straight after the prompt. It needs transformers 5.23 or later
+(`pip install 'transformers>=5.23,<5.25'`; a run on an older release stops
+with that message), about 3.4 GB of disk, and its weights are under the LFM
+Open License v1.0. To train on LFM3 and also run Liquid's `d1` decision model
+on the same machine, use transformers 5.23 or 5.24: `d1` does not load on
+5.25 or later. On an Apple M-series laptop with 16 GB, two epochs over 12
+examples took 85 seconds.
 
 Each family is given the input it was trained with: Qwen3-Embedding queries
 are `Instruct: {instructions}\nQuery:{state}` (no space after `Query:`);

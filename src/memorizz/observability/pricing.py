@@ -407,6 +407,29 @@ def _gemini_cards(today=None):
         )
 
 
+def _liquid_cards():
+    """Liquid's list rates for text tokens on the Liquid API, read 2026-12-13.
+
+    (input, cached input, output) USD per million tokens. Image and audio
+    tokens on the VL, audio and omni models are billed at other rates, which
+    a text-token card does not cover.
+    """
+    from ..llms.model_catalog import LIQUID_MODELS
+
+    for model, facts in LIQUID_MODELS.items():
+        inputs, cached, outputs = facts["price"]
+        yield RateCard(
+            provider="liquid",
+            model=model,
+            input_per_million=inputs,
+            cached_input_per_million=cached,
+            output_per_million=outputs,
+            source_url="https://www.liquid.ai/pricing",
+            as_of="2026-12-13",
+            version="liquid-standard-2026-12-13",
+        )
+
+
 DEFAULT_PRICING = PricingRegistry(
-    (*_openai_cards(), *_anthropic_cards(), *_gemini_cards())
+    (*_openai_cards(), *_anthropic_cards(), *_gemini_cards(), *_liquid_cards())
 )

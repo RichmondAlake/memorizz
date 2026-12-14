@@ -1,29 +1,93 @@
+{#- Memory lineage: one row per turn, four evidence stages across. A stage
+    shows how many references were recorded; a turn with references opens to
+    list them. Most hosts record none, so an empty stage is a quiet dash and
+    the reason is said once, above the rows. -#}
 {% if trace_inspectors %}
-<div class="detail-section" id="trace-lineage-inspectors">
-    <h2>Memory lineage</h2>
-    <p>Expected sources, retrieval candidates, supplied context and persisted output bindings are separate evidence stages.</p>
-    {% for row in trace_inspectors.memory %}
-    <details open>
-        <summary>Task {{ row.task_id or 'Unspecified' }}{% if row.root_trace_id %} · Root <code title="{{ row.root_trace_id }}">{{ row.root_trace_id[:8] }}</code>{% endif %}{% if row.turn_id %} · Turn <code title="{{ row.turn_id }}">{{ row.turn_id[:8] }}</code>{% endif %} · <span class="badge {{ 'badge-success' if row.state == 'exact_match' else 'badge-warning' }}">{{ row.state|replace('_', ' ') }}</span></summary>
-        <div class="trace-lineage-grid">
-        {% for label, refs in [('Expected / authoritative', row.expected), ('Retrieved', row.retrieved), ('Supplied', row.supplied), ('Output-bound', row.output_bound)] %}
-            <section><h3>{{ label }}</h3>{% for ref in refs %}<p><code>{{ ref.ref }}</code><br>{{ ref.resource_type }} · version {{ ref.version or 'unknown' }} · {{ ref.role or 'unspecified role' }}</p>{% else %}<p>Not observed</p>{% endfor %}</section>
-        {% endfor %}
+{% set lin_rows = trace_inspectors.memory %}
+{% set lin_stages = [('Expected / authoritative', 'expected', 'What the host said the answer must come from'), ('Retrieved', 'retrieved', 'What the search returned'), ('Supplied', 'supplied', 'What reached the model'), ('Output-bound', 'output_bound', 'What the saved output is bound to')] %}
+{% set lin_states = {'exact_match': ('Matched', 'ok'), 'partial_match': ('Partial match', 'warn'), 'conflicting_source': ('Conflict', 'bad'), 'missing_source': ('Output not bound', 'warn'), 'not_observable': ('Not recorded', 'none')} %}
+{% set lin = namespace(matched=0, unrecorded=0, supplied=0, note='') %}
+{% for row in lin_rows %}
+    {% if row.state == 'exact_match' %}{% set lin.matched = lin.matched + 1 %}{% endif %}
+    {% if row.state == 'not_observable' %}{% set lin.unrecorded = lin.unrecorded + 1 %}{% endif %}
+    {% set lin.supplied = lin.supplied + ([row.supplied|length, row.observed_supplied_count|default(0)]|max) %}
+    {% if row.capture_note and not lin.note %}{% set lin.note = row.capture_note %}{% endif %}
+{% endfor %}
+<section class="detail-section observability-section lin" id="trace-lineage-inspectors" aria-labelledby="trace-lineage-title">
+    <div class="wf-head">
+        <div class="wf-heading">
+            <h2 id="trace-lineage-title">Memory lineage</h2>
+            <p class="wf-sub">For each turn: the memory it was expected to use, what was retrieved, what reached the model, and what its saved output is bound to. Each is its own piece of evidence.</p>
         </div>
-        {% if row.capture_note %}<p>{{ row.capture_note }} Observed supplied items: {{ row.observed_supplied_count }}. Recorded legacy source IDs: {{ row.legacy_source_ids|join(', ') or 'none recorded' }}.</p>{% endif %}
-    </details>
+    </div>
+    {% if lin_rows %}
+    <dl class="lin-stats">
+        <div><dt>Turns</dt><dd>{{ lin_rows|length }}</dd></div>
+        <div><dt>Lineage matched</dt><dd>{{ lin.matched }}<small> of {{ lin_rows|length }}</small></dd></div>
+        <div><dt>Memory supplied</dt><dd>{{ lin.supplied }}<small> item{{ '' if lin.supplied == 1 else 's' }}</small></dd></div>
+        <div><dt>Not recorded</dt><dd>{{ lin.unrecorded }}<small> turn{{ '' if lin.unrecorded == 1 else 's' }}</small></dd></div>
+    </dl>
+    {% if lin.note %}<p class="lin-note" role="note">{{ lin.note }}</p>{% endif %}
+    <div class="lin-table" role="table" aria-label="Memory lineage by turn">
+        <div class="lin-head" role="row">
+            <span role="columnheader">Turn</span>
+            {% for label, _key, hint in lin_stages %}<span role="columnheader" title="{{ hint }}">{{ label }}</span>{% endfor %}
+            <span role="columnheader">Lineage</span>
+        </div>
+        {% for row in lin_rows %}
+        {% set state_label, state_tone = lin_states.get(row.state, (row.state|replace('_', ' ')|capitalize, 'none')) %}
+        {% set has_refs = row.expected or row.retrieved or row.supplied or row.output_bound %}
+        {% set opens = has_refs or row.observed_supplied_count or row.legacy_source_ids %}
+        {% set cells %}
+            <span class="lin-turn" role="cell">
+                <span class="lin-turn-id">{% if row.turn_id %}Turn <code title="{{ row.turn_id }}">{{ row.turn_id[:8] }}</code>{% else %}No turn{% endif %}</span>
+                <span class="lin-turn-meta">{% if row.task_id %}Task {{ row.task_id }}{% if row.root_trace_id %} · {% endif %}{% endif %}{% if row.root_trace_id %}trace <code title="{{ row.root_trace_id }}">{{ row.root_trace_id[:8] }}</code>{% endif %}</span>
+            </span>
+            {% for label, key, _hint in lin_stages %}
+            {% set refs = row[key] %}
+            <span class="lin-cell" role="cell" data-label="{{ label }}">
+                {% if refs %}<b>{{ refs|length }}</b> reference{{ '' if refs|length == 1 else 's' }}{% if key == 'supplied' and row.observed_supplied_count|default(0) > refs|length %}<small>of {{ row.observed_supplied_count }} items supplied</small>{% endif %}
+                {% elif key == 'supplied' and row.observed_supplied_count %}<b>{{ row.observed_supplied_count }}</b> item{{ '' if row.observed_supplied_count == 1 else 's' }}<small>no references</small>
+                {% else %}<span class="lin-none" title="Not observed" aria-label="Not observed">—</span>{% endif %}
+            </span>
+            {% endfor %}
+            <span class="lin-cell lin-cell--state" role="cell" data-label="Lineage"><span class="lin-state" data-tone="{{ state_tone }}">{{ state_label }}</span></span>
+        {% endset %}
+        {% if opens %}
+        <details class="lin-row"{% if row.state in ['conflicting_source', 'partial_match', 'missing_source'] %} open{% endif %}>
+            <summary role="row">{{ cells }}</summary>
+            <div class="lin-body">
+                {% if has_refs %}
+                <div class="lin-refs">
+                    <span class="lin-refs-gutter" aria-hidden="true"></span>
+                    {% for label, key, _hint in lin_stages %}
+                    <section>
+                        <h3>{{ label }}</h3>
+                        {% for ref in row[key] %}<p><code>{{ ref.ref }}</code><span>{{ ref.resource_type }} · version {{ ref.version or 'unknown' }} · {{ ref.role or 'unspecified role' }}</span></p>{% else %}<p class="lin-none">Not observed</p>{% endfor %}
+                    </section>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                {% if row.capture_note %}<p class="lin-body-note">Observed supplied items: {{ row.observed_supplied_count }}. {% if row.supplied %}{{ row.supplied|length }} of them carry a reference; the output is not bound to any, so which memory shaped the answer cannot be shown.{% else %}Their references were not recorded, so which memory shaped the answer cannot be shown.{% endif %} Recorded legacy source IDs: {{ row.legacy_source_ids|join(', ') or 'none recorded' }}.</p>{% endif %}
+            </div>
+        </details>
+        {% else %}
+        <div class="lin-row lin-row--flat" role="row">{{ cells }}</div>
+        {% endif %}
+        {% endfor %}
+    </div>
     {% else %}
     <p class="trace-evidence-empty">Not captured for this trace: authoritative <code>input_refs</code>, retrieval candidates and exact supplied references. Host intent/context events and memory-selection instrumentation are needed; absence is not proof that no memory was used.</p>
-    {% endfor %}
+    {% endif %}
     {% if trace_inspectors.selection_ledger %}
-    <details><summary>Why one memory outranked another — candidate decisions</summary>
+    <details class="lin-fold"><summary>Why one memory outranked another: candidate decisions <span>{{ trace_inspectors.selection_ledger|length }}</span></summary>
         <div class="traces-table-wrap"><table class="traces-agents-table">
             <thead><tr><th>Candidate</th><th>Rank</th><th>Score</th><th>Selected</th><th>Recorded reason</th></tr></thead>
             <tbody>{% for entry in trace_inspectors.selection_ledger %}<tr><td><code>{{ entry.resource.ref }}</code></td><td>{{ entry.candidate_rank }}</td><td>{{ entry.relevance_score if entry.relevance_score is not none else 'Unknown' }}</td><td>{{ entry.selected }}</td><td>{{ entry.selection_reason|replace('_', ' ') }}</td></tr>{% endfor %}</tbody>
         </table></div>
     </details>
     {% endif %}
-</div>
+</section>
 {% endif %}
 {% if trace_inspectors %}
 <div class="detail-section" id="trace-artifact-provenance">

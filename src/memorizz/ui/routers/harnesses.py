@@ -813,7 +813,14 @@ async def harness_memory_page(request: Request, memory_id: str):
     )
 
 
-REFINE_PROVIDERS = ("openai", "anthropic", "gemini", "openrouter", "ollama")
+REFINE_PROVIDERS = (
+    "openai",
+    "anthropic",
+    "gemini",
+    "openrouter",
+    "liquid",
+    "ollama",
+)
 
 
 def _refine_state(memory_id: str) -> Dict[str, Any]:

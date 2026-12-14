@@ -67,7 +67,7 @@ PROVIDERS: Dict[str, Dict[str, Any]] = {
     "liquid": {
         "title": "Liquid d1 (hosted)",
         "env": "LIQUID_API_KEY",
-        "models": ("d1.1",),
+        "models": ("d1.2", "d1.3", "d1.2-ultra", "d1.3-ultra"),
     },
     "jev": {
         "title": "TypeSafe Jev",

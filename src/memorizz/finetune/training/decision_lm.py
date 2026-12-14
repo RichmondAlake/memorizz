@@ -49,6 +49,12 @@ DEFAULTS = {
 def load_lm(base_model: str, device: str, precision: str = "auto"):
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    from ..bases import load_problem
+
+    problem = load_problem(base_model)
+    if problem:
+        raise RuntimeError(problem)
+
     tokenizer = AutoTokenizer.from_pretrained(base_model)
     tokenizer.padding_side = "left"  # the answer slot is the last position
     # Never cut the end of a prompt: that is where the answer slot is. Long
@@ -64,7 +70,7 @@ def load_lm(base_model: str, device: str, precision: str = "auto"):
 
 def prompt_text(tokenizer, messages: List[Dict[str, str]]) -> str:
     kwargs = {"tokenize": False, "add_generation_prompt": True}
-    try:  # Qwen3: answer directly, with an empty thinking block
+    try:  # Qwen3, LFM3: answer directly, without reasoning first
         return tokenizer.apply_chat_template(messages, enable_thinking=False, **kwargs)
     except TypeError:
         return tokenizer.apply_chat_template(messages, **kwargs)

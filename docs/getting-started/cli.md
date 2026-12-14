@@ -104,7 +104,7 @@ export OPENAI_API_KEY=sk-...      # or ANTHROPIC_API_KEY=...
 memorizz
 ```
 
-Cloud keys are auto-detected (Anthropic → OpenAI → Azure → Gemini → OpenRouter → local Ollama). You can
+Cloud keys are auto-detected (Anthropic → OpenAI → Azure → Gemini → OpenRouter → Liquid → local Ollama). You can
 also save a key from inside the REPL with `/login`. The default models are
 `claude-opus-5-5` (Anthropic) and `gpt-6.1-sol` (OpenAI), the same as the local
 UI's; set `MEMORIZZ_DEFAULT_LLM_MODEL`, pass `--model`, or use `/models` to
@@ -392,7 +392,7 @@ Running `memorizz` with no arguments launches the interactive loop:
 | `/update` | Check PyPI now for a newer release and show the upgrade command for your installer. |
 | `/menu` | Quick actions: the arrow-key shortcuts and the most used commands, plus the current model, memory and harness. |
 | `/models [name]` | Show the current model and pick another, or switch to the one named (keeps the provider). Ollama lists its installed models; OpenAI, Anthropic and the other cloud providers list the same models as the local UI, then any newer ones your key can use. |
-| `/provider [name]` | Switch provider: `openai`/`anthropic`/`ollama`/`azure`/`huggingface`/`mlx`/`openrouter`. |
+| `/provider [name]` | Switch provider: `openai`/`anthropic`/`ollama`/`azure`/`huggingface`/`mlx`/`openrouter`/`liquid`. |
 | `/ollama [list\|pull <tag>\|host <url>]` | List/pull Ollama models or set `OLLAMA_HOST`. |
 | `/web [on\|off\|tavily\|firecrawl\|exa]` | Enable/disable internet search (Tavily/Firecrawl/Exa). |
 | `/code [on\|off]` | Toggle coding tools (file read/write + bounded commands, scoped to cwd). |

@@ -61,6 +61,7 @@ DEFAULT_ANTHROPIC_MODEL = _DEFAULT_MODELS["anthropic"]  # claude-opus-5-5
 DEFAULT_AZURE_MODEL = _DEFAULT_MODELS["azure"]  # gpt-5
 DEFAULT_OPENROUTER_MODEL = _DEFAULT_MODELS["openrouter"]  # openrouter/auto
 DEFAULT_GEMINI_MODEL = _DEFAULT_MODELS["gemini"]  # gemini-4-hydrogen
+DEFAULT_LIQUID_MODEL = _DEFAULT_MODELS["liquid"]  # lfm3-1.7b
 
 #: Default Ollama daemon host (also overridable via OLLAMA_HOST).
 OLLAMA_DEFAULT_HOST = "http://localhost:11434"

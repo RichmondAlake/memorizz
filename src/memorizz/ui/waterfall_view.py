@@ -42,6 +42,8 @@ KIND_LABELS = {
     "memory_reference": "Memory referenced",
     "context_provenance": "Request context",
     "cache_decision": "Semantic cache",
+    "model_decision": "Decision",
+    "model_load": "Model load",
     "artifact_persisted": "Artifact saved",
     "output_contract": "Output contract",
     "ui_delivery": "Delivered to the UI",
@@ -148,6 +150,33 @@ def _label_and_detail(node: Mapping[str, Any], lane: str) -> Tuple[str, str]:
     if lane == "tool":
         detail = attributes.get("logical_tool_name") or attributes.get("tool_name")
         detail = str(detail or (operation if operation != kind else ""))
+    elif kind == "model_decision":
+        # What asked, the model that answered (its name without the
+        # backend's title, to leave room) and, for one state, its answer.
+        model = str(attributes.get("decision_model") or "").split(" · ")[-1]
+        detail = " · ".join(
+            str(part)
+            for part in (
+                attributes.get("decision_feature"),
+                model,
+                attributes.get("decision_answer"),
+            )
+            if part
+        )
+    elif kind == "model_load":
+        # A decision model loads on its first use in a process; the decision
+        # that needed it follows as its own row.
+        model = str(attributes.get("decision_model") or "").split(" · ")[-1]
+        asked = attributes.get("decision_feature")
+        detail = " · ".join(
+            part
+            for part in (
+                model,
+                "first use in this process",
+                f"for {asked}" if asked else "",
+            )
+            if part
+        )
     elif lane == "model" and kind.startswith("model"):
         model = attributes.get("response_model") or attributes.get("model")
         step = attributes.get("iteration")

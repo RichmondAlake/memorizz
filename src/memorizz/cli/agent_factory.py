@@ -99,6 +99,7 @@ def _default_model(provider: str) -> str:
         "ollama": cfg.DEFAULT_OLLAMA_LLM,
         "openrouter": cfg.DEFAULT_OPENROUTER_MODEL,
         "gemini": cfg.DEFAULT_GEMINI_MODEL,
+        "liquid": cfg.DEFAULT_LIQUID_MODEL,
     }.get(provider, cfg.DEFAULT_OPENAI_MODEL)
 
 
@@ -172,7 +173,7 @@ def detect_llm_config() -> Dict[str, Any]:
     """Auto-detect an llm_config from the environment.
 
     Order: explicit ``MEMORIZZ_DEFAULT_LLM_PROVIDER`` > Anthropic key > OpenAI key
-    > Azure key > Gemini key > OpenRouter key > local Ollama. Raises :class:`NeedsOllamaPull` or
+    > Azure key > Gemini key > OpenRouter key > Liquid key > local Ollama. Raises :class:`NeedsOllamaPull` or
     :class:`NoProviderConfigured` when nothing is usable.
     """
     explicit = _env("MEMORIZZ_DEFAULT_LLM_PROVIDER")
@@ -189,6 +190,8 @@ def detect_llm_config() -> Dict[str, Any]:
         return config_for_provider("gemini")
     if _env("OPENROUTER_API_KEY"):
         return config_for_provider("openrouter")
+    if _env("LIQUID_API_KEY"):
+        return config_for_provider("liquid")
 
     # No cloud key — probe a local Ollama daemon.
     host = ollama_probe.resolve_host()

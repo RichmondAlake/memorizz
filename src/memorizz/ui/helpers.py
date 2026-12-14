@@ -1222,6 +1222,7 @@ _PROVIDER_KEY_ENV = {
     "anthropic": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
+    "liquid": "LIQUID_API_KEY",
     "azure": "AZURE_OPENAI_API_KEY",
 }
 # A second variable some providers' keys are commonly kept in.
@@ -1231,6 +1232,7 @@ _PROVIDER_TITLES = {
     "anthropic": "Anthropic",
     "gemini": "Google Gemini",
     "openrouter": "OpenRouter",
+    "liquid": "Liquid AI",
     "azure": "Azure OpenAI",
     "ollama": "Ollama",
     "huggingface": "Hugging Face",

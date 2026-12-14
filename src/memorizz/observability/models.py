@@ -97,6 +97,19 @@ ATTRIBUTE_FIELDS = (
             "token_estimation_method",
         }
     )
+    # A decision-model call: what asked, the model, and its answers
+    # (probabilities and option names, never the text that was read).
+    | frozenset(
+        {
+            "decision_feature",
+            "decision_model",
+            "decision_backend",
+            "decision_count",
+            "decision_answer",
+            "decision_answers",
+            "decision_background",
+        }
+    )
 )
 
 
@@ -210,6 +223,8 @@ class TraceEventV3(TraceContext):
         "memory_selection",
         "memory_supply",
         "model_call",
+        "model_decision",
+        "model_load",
         "tool_call",
         "application_action",
         "queue_transition",

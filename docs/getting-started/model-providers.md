@@ -16,6 +16,7 @@ secret manager so saved agent definitions remain portable and safe to inspect.
 | Hugging Face | `memorizz[huggingface]` | optional `HF_TOKEN` | `huggingface` |
 | MLX | `memorizz[mlx]` on native Apple Silicon | none for public models | `mlx` |
 | OpenRouter | Base package | `OPENROUTER_API_KEY` | `openrouter` |
+| Liquid AI | Base package | `LIQUID_API_KEY` | `liquid` |
 | Another gateway | Base package | the variable you name in `api_key_env` | `gateway` |
 
 Use a model identifier or Azure deployment that is available to your account
@@ -163,6 +164,61 @@ The same model as a saved, secret-free config:
 Requests go to Google's OpenAI-compatible endpoint, which Google marks as
 beta. Gemini models are also available through [OpenRouter](#openrouter-and-other-model-gateways)
 as `google/gemini-...`.
+
+## Liquid AI (LFM3)
+
+[Liquid's LFM3](https://www.liquid.ai/blog/lfm3) models are small (about 2B
+parameters), open-weight, and call tools. `Liquid` runs one on the Liquid
+API:
+
+```python
+from memorizz import Liquid, MemAgent
+
+agent = MemAgent(
+    model=Liquid("lfm3-1.7b"),
+    memory_provider=memory_provider,
+    decision_model="d1",       # Liquid's decision model, on this machine
+)
+```
+
+The key is read from `LIQUID_API_KEY`. The same model as a saved, secret-free
+config is `{"provider": "liquid", "model": "lfm3-1.7b"}`.
+
+| Model | Reads | Context | Per million tokens (input / cached / output) |
+|---|---|---|---|
+| `lfm3-1.7b` | text | 262,144 | $0.08 / $0.02 / $0.20 |
+| `lfm3-vl-2b` | text, images | 128,000 | $0.10 / $0.02 / $0.50 |
+| `lfm3-omni-2b` | text, audio, images | 32,000 | $0.10 / $0.02 / $1.00 |
+| `lfm3-audio-2b` | text, audio | 32,000 | $0.10 / $0.02 / $1.00 |
+| `lfm2.5-24b-a2b` | text | 131,072 | $0.05 / $0.025 / $0.70 |
+
+Liquid's list rates, read 2026-12-13. Runs are priced from the text-token
+rates; image and audio tokens are billed at other rates and are not counted.
+
+- **Reasoning.** LFM3 reasons before every answer. The reasoning is reported
+  as reasoning, never as part of the answer, whether the server separates it
+  or writes it inline as `<think>…</think>`. It is paid for as output and can
+  run long, so an output limit (`max_tokens`) below 2,048 is raised to 2,048.
+- **Sampling.** `top_k` and `repetition_penalty` are Liquid's own options:
+  `Liquid("lfm3-1.7b", temperature=0.1, top_k=50, repetition_penalty=1.1)`
+  is the model card's recommendation.
+- **Without a Liquid key.** The same LFM3 1.7B runs on this machine with
+  Ollama (`{"provider": "ollama", "model": "lfm3:1.7b"}`, 1.7 GB, Ollama
+  0.40.12 or later) and on OpenRouter (`{"provider": "openrouter", "model":
+  "liquid/lfm-3-1.7b"}`, served by Liquid). Both call tools and report the
+  reasoning apart. On a 16 GB Mac a MemAgent turn took 18 to 65 seconds on
+  Ollama and about 5 on OpenRouter (2026-12-13).
+- **Decision models.** Liquid's d1 models answer typed questions with
+  probabilities; they are not chat models. Choose one as the agent's
+  [decision model](../guides/decision-models.md): `"d1"` on this machine or
+  `"liquid"` hosted.
+- **Fine-tuning.** `LiquidAI/LFM3-1.7B` is a base model for a
+  [fine-tuned decision model](../guides/fine-tuning.md).
+- **Licence.** The open weights are under the LFM Open License v1.0: free
+  for commercial use by organisations under $10M in annual revenue.
+
+The Liquid API route was built from Liquid's API reference and tested
+against a stand-in for it; the OpenRouter and Ollama routes were run live.
 
 ## OpenRouter and other model gateways
 

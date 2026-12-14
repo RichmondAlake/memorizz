@@ -27,6 +27,7 @@ PROVIDER_LABELS = {
     "deepseek": "DeepSeek",
     "gemini": "Google Gemini",
     "openrouter": "OpenRouter",
+    "liquid": "Liquid AI",
     "ollama": "Ollama (local)",
 }
 

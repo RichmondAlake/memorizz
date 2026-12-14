@@ -292,7 +292,7 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
         # An explicit context_window_tokens wins over additional_config.
         self._options["num_ctx"] = self.context_window_tokens
 
-        # Reasoning models (qwen3 / deepseek-r1 / qwq / magistral / *thinking*)
+        # Reasoning models (qwen3 / deepseek-r1 / qwq / magistral / lfm3 / *thinking*)
         # must run with `think` enabled — otherwise Ollama returns truncated or
         # empty content and no separable reasoning trace. Auto-enable when the
         # caller didn't specify, so reasoning + the full answer both surface.
@@ -300,7 +300,14 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
             _name = (self.model or "").lower()
             self.think = any(
                 hint in _name
-                for hint in ("qwen3", "deepseek-r1", "qwq", "magistral", "thinking")
+                for hint in (
+                    "qwen3",
+                    "deepseek-r1",
+                    "qwq",
+                    "magistral",
+                    "lfm3",
+                    "thinking",
+                )
             )
 
     def _chat_kwargs(self, **extra: Any) -> Dict[str, Any]:

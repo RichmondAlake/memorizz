@@ -143,7 +143,23 @@ def _openrouter() -> List[str]:
     return [str(row["id"]) for row in rows if row.get("id")]
 
 
+def _liquid() -> List[str]:
+    key = os.environ.get("LIQUID_API_KEY")
+    if not key:
+        return []
+    body = _get_json(
+        "https://api.liquid.ai/openai/v1/models", {"Authorization": f"Bearer {key}"}
+    )
+    rows = [row for row in body.get("data") or [] if row.get("id")]
+    rows.sort(key=lambda row: row.get("created") or 0, reverse=True)
+    # The decision models (d1) are listed too; they do not chat.
+    return [
+        str(row["id"]) for row in rows if not re.match(r"d\d", str(row["id"]).lower())
+    ]
+
+
 SOURCES: Dict[str, Callable[[], List[str]]] = {
+    "liquid": _liquid,
     "openrouter": _openrouter,
     "anthropic": _anthropic,
     "openai": _openai,
@@ -193,6 +209,7 @@ def available_providers() -> List[str]:
         "openai": "OPENAI_API_KEY",
         "deepseek": "DEEPSEEK_API_KEY",
         "openrouter": "OPENROUTER_API_KEY",
+        "liquid": "LIQUID_API_KEY",
     }
     found = [name for name, env in keys.items() if os.environ.get(env)]
     if gemini_api_key():

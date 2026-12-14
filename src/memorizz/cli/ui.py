@@ -116,6 +116,7 @@ PROVIDER_COLOURS = {
     "openrouter": "#a5b4fc",
     "deepseek": "#818cf8",
     "gemini": "#93c5fd",
+    "liquid": "#c4b5fd",
     "google": "#93c5fd",
     "huggingface": "#fde047",
 }

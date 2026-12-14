@@ -57,7 +57,7 @@ model instead of `True`: `RetrievalPolicy(read_routing="d1")`.
 | Decision model | Runs | Needs |
 |---|---|---|
 | `"d1"` | `LiquidAI/d1-2B` on this machine, about 4 GB, around 100 ms a question on a laptop GPU | torch and transformers (`memorizz[huggingface]`) |
-| `"liquid"` | Liquid's hosted `d1.1` | `LIQUID_API_KEY` |
+| `"liquid"` | Liquid's hosted `d1.2`; `"liquid:d1.3"`, `"liquid:d1.2-ultra"` and `"liquid:d1.3-ultra"` are served too | `LIQUID_API_KEY` |
 | `"jev"` | TypeSafe's Jev, `jev-1.14.0` | `TYPESAFE_API_KEY` |
 | `"openai_decisions"` | OpenAI's Decisions API, `gpt-6-luna` | `OPENAI_API_KEY` |
 | `"finetuned:<run id>"` | A decision model fine-tuned in MemoRizz | the run, in this store |
@@ -66,10 +66,14 @@ model instead of `True`: `RetrievalPolicy(read_routing="d1")`.
 | a function | Your own `(state, questions) -> answers` | |
 
 Add a model after the colon to pick another: `"d1:<model id>"`,
-`"jev:jev-latest"`, `"openai_decisions:gpt-6-luna"`. The d1 model runs its
+`"liquid:d1.3"`, `"jev:jev-latest"`, `"openai_decisions:gpt-6-luna"`. Liquid has
+deprecated the hosted `d1` and `d1.1`; an agent saved with `"liquid:d1.1"`
+still asks for it, and `"liquid"` alone now means `d1.2`. The d1 model runs its
 own code (`trust_remote_code`); the default model is pinned to the revision
-MemoRizz was tested with. Check its licence (LFM Open License v1.0) before
-using it at work.
+MemoRizz was tested with. That code loads on transformers 5.19 to 5.24 and
+not on 5.25 or later, where `"d1"` stops with the command that puts a
+supported release back (`pip install 'transformers>=5.19,<5.25'`). Check its
+licence (LFM Open License v1.0) before using it at work.
 
 Each probability is on its own model's scale. A 0.5 line that suits d1 can be
 too strict or too loose for another, so every feature has a threshold.
@@ -268,6 +272,49 @@ model. On the notebook's 1,500-word transcript, d1 found 4 of 7 topic changes
 (F1 about 0.5) and percentile chunking found 3, with the same retrieval hit
 rate. Hosted models answer yes at most gaps at 0.5 and cut nearly every
 sentence: use d1 for chunking, or raise the threshold.
+
+## See each decision in the trace
+
+Every call to a decision model is a row in the turn's trace, on the
+Observability page (`/traces`, the Timeline and Waterfall tabs) and in the
+playground's trace panel. A row reads `Decision · read routing`, with the
+model that answered, how long it took and its answer:
+
+```text
+Decision  read routing · LiquidAI/d1-2B · episodic 0.10 · semantic 0.97 · procedural 0.02   70 ms
+Decision  extraction gate · LiquidAI/d1-2B · durable 0.93 · kind: preference 0.67            690 ms
+```
+
+A yes-or-no question shows its probability; a choice shows the option picked
+and its confidence. A call that read several texts at once (dedupe,
+importance ratings, a rerank) shows how many it read. The text the model
+read is never stored in the row.
+
+The extraction gate, dedupe and importance ratings run after the reply, in
+background memory upkeep. Their rows are written under the same turn and
+marked "after the reply". A reranker's scoring of recalled passages is
+traced the same way, as `Decision · reranking`.
+
+A model that runs on this machine (`"d1"`, a fine-tuned decision model) is
+loaded the first time a process uses it, which takes several seconds. That
+wait is its own row, placed before the decision that needed it, so the
+decision's time is the decision alone:
+
+```text
+Model load  LiquidAI/d1-2B · first use in this process · for read routing   7.25 s
+Decision    read routing · LiquidAI/d1-2B · episodic 0.00 · semantic 0.01   1.01 s
+```
+
+Later turns in the same process have no load row. On a machine short of
+memory, the first call after a quiet spell can also be slower than the
+ones that follow it, because the operating system has to bring the model's
+memory back.
+
+With an observability provider such as Sentry, a decision made during the
+turn is one of the turn's spans, with `memorizz.decision_feature`,
+`memorizz.decision_model`, `memorizz.decision_answer` and
+`memorizz.decision_count` as attributes. Decisions made after the reply stay
+in MemoRizz's own trace store.
 
 ## What it costs
 

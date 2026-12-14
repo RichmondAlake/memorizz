@@ -10,7 +10,7 @@
     const SECRET = /api[_-]?key|secret|token|password|passphrase|authorization|credential/i;
     const PROVIDERS = {
         openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Google Gemini', azure: 'Azure OpenAI', ollama: 'Ollama',
-        huggingface: 'HuggingFace', mlx: 'MLX', openrouter: 'OpenRouter', 'local-openai': 'Local OpenAI-compatible',
+        huggingface: 'HuggingFace', mlx: 'MLX', openrouter: 'OpenRouter', liquid: 'Liquid AI', 'local-openai': 'Local OpenAI-compatible',
     };
 
     function field(name) { return form.querySelector('[name="' + name + '"]'); }

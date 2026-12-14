@@ -73,6 +73,7 @@ def create_llm_provider(config: Dict[str, Any]) -> LLMProvider:
         Example for Anthropic: {"provider": "anthropic", "model": "claude-sonnet-4-5-20250929"}
         Example for Ollama: {"provider": "ollama", "model": "llama3.1"}
         Example for Gemini: {"provider": "gemini", "model": "gemini-4-hydrogen"}
+        Example for Liquid: {"provider": "liquid", "model": "lfm3-1.7b"}
         Example for OpenRouter: {"provider": "openrouter", "model": "openrouter/auto",
             "routing": {"sort": "price"}}
 
@@ -121,6 +122,11 @@ def create_llm_provider(config: Dict[str, Any]) -> LLMProvider:
         from .gateway import Gemini
 
         return Gemini(**_filter_kwargs_for_class(config, Gemini))
+
+    elif provider_name in ("liquid", "liquidai"):
+        from .liquid import Liquid
+
+        return Liquid(**_filter_kwargs_for_class(config, Liquid))
 
     elif provider_name == "gateway":
         from .gateway import ModelGateway

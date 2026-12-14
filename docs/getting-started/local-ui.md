@@ -494,6 +494,18 @@ picker, the default agent model in Settings, the coding model of a
 self-aware agent and the model that refines shared harness memory. See
 [Model providers](model-providers.md#google-gemini).
 
+### Liquid AI models (LFM3)
+
+Choose **Liquid AI (LFM3)** as the provider (the key goes in **Settings →
+Liquid AI API key**, saved as `LIQUID_API_KEY`) and pick a model; LFM3 1.7B
+is the default. It is offered as a chat model, a background model, the
+default agent model and the model that refines shared harness memory.
+Without a Liquid key the same model is on **Ollama** as `lfm3:1.7b` and on
+**OpenRouter** as `liquid/lfm-3-1.7b`. Liquid's d1 decision models are under
+**Model → Memory models → Decision model**, and LFM3 1.7B is a base model on
+the **Fine-tuning** page. See
+[Model providers](model-providers.md#liquid-ai-lfm3).
+
 ### Models on OpenRouter
 
 Choose **OpenRouter** as the provider (the key goes in **Settings →

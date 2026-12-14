@@ -18,6 +18,7 @@ LLM_PROVIDERS = (
     "huggingface",
     "mlx",
     "openrouter",
+    "liquid",
 )
 
 _OP_LABELS = {

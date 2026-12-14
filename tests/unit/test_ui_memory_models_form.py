@@ -104,7 +104,9 @@ def test_the_form_offers_decision_models_and_their_switches(ui, monkeypatch):
     assert 'id="decision_model" name="decision_model"' in html
     assert '<option value="" selected>None</option>' in html
     assert '<option value="jev:jev-1.14.0" >TypeSafe Jev · jev-1.14.0</option>' in html
-    assert "Liquid d1 (hosted) · d1.1 (needs LIQUID_API_KEY)" in html
+    assert "Liquid d1 (hosted) · d1.2 (needs LIQUID_API_KEY)" in html
+    # Every hosted Liquid decision model is offered, the newest and ultra too.
+    assert '<option value="liquid:d1.3-ultra" >' in html
     for key in ("extraction_gate", "read_routing", "tool_selection", "cache_verifier"):
         assert f'name="decision_{key}"' in html
 

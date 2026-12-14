@@ -21,6 +21,7 @@ _LAZY = {
     "ModelGateway": ".gateway",
     "OpenRouter": ".gateway",
     "Gemini": ".gateway",
+    "Liquid": ".liquid",
     "ModelRouting": ".routing",
 }
 

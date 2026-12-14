@@ -139,6 +139,7 @@
                         <option value="huggingface" {% if llm_provider == 'huggingface' %}selected{% endif %}>HuggingFace</option>
                         <option value="mlx" {% if llm_provider == 'mlx' %}selected{% endif %}>MLX (Apple Silicon)</option>
                         <option value="openrouter" {% if llm_provider == 'openrouter' %}selected{% endif %}>OpenRouter (many models, one key)</option>
+                        <option value="liquid" {% if llm_provider == 'liquid' %}selected{% endif %}>Liquid AI (LFM3)</option>
                         <option value="local-openai" {% if llm_provider == 'local-openai' %}selected{% endif %}>Local OpenAI-compatible (llama.cpp / LM Studio)</option>
                     </select>
                 </div>
@@ -191,6 +192,7 @@
                             <option value="huggingface">HuggingFace</option>
                             <option value="mlx">MLX (Apple Silicon)</option>
                             <option value="openrouter">OpenRouter</option>
+                            <option value="liquid">Liquid AI (LFM3)</option>
                             <option value="local-openai">Local OpenAI-compatible</option>
                         </select>
                     </div>
@@ -340,6 +342,12 @@
                 hint = 'Needs <code>OPENROUTER_API_KEY</code> in Settings. Any model name from '
                     + '<a href="https://openrouter.ai/models" target="_blank" rel="noopener">openrouter.ai/models</a> '
                     + 'works; choose providers and fallback models under Routing below.';
+            } else if (provider === 'liquid') {
+                hint = 'Needs <code>LIQUID_API_KEY</code> in Settings; create one in the '
+                    + '<a href="https://docs.liquid.ai/api/quickstart" target="_blank" rel="noopener">Liquid Console</a>. '
+                    + 'The same LFM3 model also runs without that key: <code>lfm3:1.7b</code> on Ollama, '
+                    + '<code>liquid/lfm-3-1.7b</code> on OpenRouter. '
+                    + 'Liquid\'s d1 decision models are chosen under Memory models.';
             } else if (provider === 'gemini') {
                 hint = 'Needs <code>GEMINI_API_KEY</code> in Settings; create one at '
                     + '<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. '
@@ -1756,5 +1764,5 @@ function syncSkillAuthorityReview() {
     window.AGENT_BUILDER = {{ builder_context|default({}, true)|tojson }};
 </script>
 <script src="/static/js/agent-templates.js?v=4"></script>
-<script src="/static/js/agent-builder.js?v=7"></script>
+<script src="/static/js/agent-builder.js?v=8"></script>
 {% endblock %}

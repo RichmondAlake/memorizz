@@ -15,7 +15,7 @@ import at that point, exactly as before).
 import importlib
 
 # Kept in lockstep with pyproject.toml and asserted by release tests.
-__version__ = "0.17.34"
+__version__ = "0.17.35"
 
 # ``capabilities`` intentionally uses an eager, tiny import.  A lazy export
 # with the same name as its submodule is not stable under Python's from-list
@@ -129,6 +129,7 @@ _LAZY = {
     "OpenAI": (".llms", "OpenAI"),
     "OpenRouter": (".llms", "OpenRouter"),
     "Gemini": (".llms", "Gemini"),
+    "Liquid": (".llms", "Liquid"),
     "ModelGateway": (".llms", "ModelGateway"),
     "ModelRouting": (".llms", "ModelRouting"),
     "AzureOpenAI": (".llms", "AzureOpenAI"),
@@ -291,6 +292,7 @@ __all__ = [
     "OpenAI",
     "OpenRouter",
     "Gemini",
+    "Liquid",
     "ModelGateway",
     "ModelRouting",
     "AzureOpenAI",

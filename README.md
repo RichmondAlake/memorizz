@@ -156,8 +156,8 @@ UI, the CLI or MCP.
 
 Where memory used to decide with a similarity score and a fixed threshold, an
 agent can ask a [decision model](docs/guides/decision-models.md) instead:
-Liquid's d1 on your machine, TypeSafe's Jev, OpenAI Decisions, or one
-fine-tuned in Memorizz. It answers whether a message holds anything worth
+Liquid's d1 on your machine or hosted, TypeSafe's Jev, OpenAI Decisions, or
+one fine-tuned in Memorizz (on Qwen3, EmbeddingGemma or Liquid's LFM3). It answers whether a message holds anything worth
 keeping, which memory a request needs, whether a cached answer fits the
 question as asked, how a new note relates to stored ones, and which tool a
 request needs, if any.

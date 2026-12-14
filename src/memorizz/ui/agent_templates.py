@@ -110,6 +110,7 @@ _PROVIDER_TITLES = {
     "huggingface": "HuggingFace",
     "mlx": "MLX",
     "openrouter": "OpenRouter",
+    "liquid": "Liquid AI",
     "local-openai": "Local OpenAI-compatible",
 }
 

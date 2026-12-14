@@ -65,7 +65,10 @@ class ObservabilityRecorder:
         component=None,
         deployment_id=None,
         worker_id=None,
+        timestamp=None,
     ) -> dict:
+        """``timestamp`` is when the event began, for one reported once it
+        has ended (with its ``duration_ms``); now when omitted."""
         context = trace_context or self.context
         if isinstance(context, dict):
             context = TraceContext.from_carrier(context)
@@ -108,6 +111,7 @@ class ObservabilityRecorder:
             component=component,
             deployment_id=deployment_id,
             worker_id=worker_id,
+            **({"timestamp": timestamp} if timestamp is not None else {}),
         )
         try:
             result = self.store.record_trace_event(event)

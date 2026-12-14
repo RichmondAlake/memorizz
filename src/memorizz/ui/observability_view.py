@@ -618,6 +618,11 @@ def trace_timeline(
             actor, actor_label = group, singular[group]
             kind = str(event.get("kind") or "").replace("_", " ").title()
             title = str(event.get("title") or kind or "Event")
+            if event.get("kind") == "model_decision" and event.get("decision_feature"):
+                # One made after the reply is stored under its operation name.
+                title = f"Decision · {event['decision_feature']}"
+            elif event.get("kind") == "model_load" and event.get("decision_model"):
+                title = f"Model load · {event['decision_model']}"
         stamp = str(event.get("timestamp") or "")
         status = str(event.get("status") or "")
         if status == event.get("cache_decision"):

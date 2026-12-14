@@ -10,7 +10,7 @@ provider for its newest models live; this is the list to fall back on.
 
 from __future__ import annotations
 
-from typing import Dict, List
+from typing import Any, Dict, List
 
 LLM_MODEL_CATALOG: Dict[str, List[Dict[str, str]]] = {
     # Source: the OpenAI Models API (2026-11-19).
@@ -165,6 +165,8 @@ LLM_MODEL_CATALOG: Dict[str, List[Dict[str, str]]] = {
     # so the dropdown can never offer a model that doesn't exist on the registry
     # (the older `gemma4` / `qwen3.6` entries here resulted in 404s at chat time).
     "ollama": [
+        # Liquid AI LFM3: tools and reasoning in 1.1 GB.
+        {"value": "lfm3:1.7b", "label": "LFM3 (1.7B)", "group": "Liquid AI"},
         # Meta Llama
         {"value": "llama3.3:70b", "label": "Llama 3.3 (70B)", "group": "Meta"},
         {"value": "llama3.2:3b", "label": "Llama 3.2 (3B)", "group": "Meta"},
@@ -382,6 +384,12 @@ LLM_MODEL_CATALOG: Dict[str, List[Dict[str, str]]] = {
             "label": "Gemini 4 Carbon",
             "group": "Google",
         },
+        {"value": "liquid/lfm-3-1.7b", "label": "LFM3 1.7B", "group": "Liquid AI"},
+        {
+            "value": "liquid/lfm-3-1.7b:free",
+            "label": "LFM3 1.7B (free)",
+            "group": "Liquid AI",
+        },
         {"value": "x-ai/grok-4.7", "label": "Grok 4.7", "group": "xAI"},
         {"value": "x-ai/grok-4.6", "label": "Grok 4.6", "group": "xAI"},
         {
@@ -434,8 +442,35 @@ LLM_MODEL_CATALOG: Dict[str, List[Dict[str, str]]] = {
             "group": "Recursive",
         },
     ],
+    # Liquid AI's own API. Source: docs.liquid.ai/api/models (2026-12-13).
+    # The decision models (d1) are not chat models and are chosen under
+    # Memory models instead.
+    "liquid": [
+        {"value": "lfm3-1.7b", "label": "LFM3 1.7B", "group": "LFM3"},
+        {
+            "value": "lfm3-vl-2b",
+            "label": "LFM3 VL 2B (text and images)",
+            "group": "LFM3",
+        },
+        {
+            "value": "lfm3-omni-2b",
+            "label": "LFM3 Omni 2B (text, audio and images)",
+            "group": "LFM3",
+        },
+        {
+            "value": "lfm3-audio-2b",
+            "label": "LFM3 Audio 2B (text and audio)",
+            "group": "LFM3",
+        },
+        {"value": "lfm2.5-24b-a2b", "label": "LFM2.5 24B A2B", "group": "Previous"},
+    ],
     "local-openai": [
         # GGUF — for llama.cpp's `llama-server`, LM Studio, llamafile
+        {
+            "value": "LiquidAI/LFM3-1.7B-GGUF",
+            "label": "LFM3 1.7B (GGUF, llama.cpp)",
+            "group": "GGUF — llama.cpp / LM Studio",
+        },
         {
             "value": "ggml-org/gemma-4-E2B-it-GGUF",
             "label": "Gemma 4 E2B (GGUF, llama.cpp)",
@@ -495,6 +530,51 @@ LLM_MODEL_CATALOG: Dict[str, List[Dict[str, str]]] = {
     ],
 }
 
+#: Models on the Liquid API: context window, what they read, and the price
+#: of a million tokens (input, cached input, output) in dollars.
+#: Source: docs.liquid.ai/api/models and liquid.ai/pricing (2026-12-13).
+LIQUID_MODELS: Dict[str, Dict[str, Any]] = {
+    "lfm3-1.7b": {
+        "label": "LFM3 1.7B",
+        "context": 262_144,
+        "reads": ("text",),
+        "price": (0.08, 0.02, 0.20),
+    },
+    "lfm3-vl-2b": {
+        "label": "LFM3 VL 2B (text and images)",
+        "context": 128_000,
+        "reads": ("text", "image"),
+        "price": (0.10, 0.02, 0.50),
+    },
+    "lfm3-audio-2b": {
+        "label": "LFM3 Audio 2B (text and audio)",
+        "context": 32_000,
+        "reads": ("text", "audio"),
+        "price": (0.10, 0.02, 1.00),
+    },
+    "lfm3-omni-2b": {
+        "label": "LFM3 Omni 2B (text, audio and images)",
+        "context": 32_000,
+        "reads": ("text", "audio", "image"),
+        "price": (0.10, 0.02, 1.00),
+    },
+    "lfm2.5-24b-a2b": {
+        "label": "LFM2.5 24B A2B",
+        "context": 131_072,
+        "reads": ("text",),
+        "price": (0.05, 0.025, 0.70),
+    },
+}
+
+#: The same LFM3 text model on other providers MemoRizz already has. The
+#: Hugging Face provider is left out: it runs text only, with no tool calls.
+LFM3_ELSEWHERE: Dict[str, str] = {
+    "liquid": "lfm3-1.7b",
+    "openrouter": "liquid/lfm-3-1.7b",
+    "ollama": "lfm3:1.7b",
+    "local-openai": "LiquidAI/LFM3-1.7B-GGUF",
+}
+
 DEFAULT_LLM_PROVIDER = "openai"
 DEFAULT_LLM_MODEL_BY_PROVIDER = {
     "openai": "gpt-6.1-sol",
@@ -506,11 +586,14 @@ DEFAULT_LLM_MODEL_BY_PROVIDER = {
     "local-openai": "ggml-org/gemma-4-E2B-it-GGUF",
     "openrouter": "openrouter/auto",
     "gemini": "gemini-4-hydrogen",
+    "liquid": "lfm3-1.7b",
 }
 
 
 __all__ = [
     "DEFAULT_LLM_MODEL_BY_PROVIDER",
     "DEFAULT_LLM_PROVIDER",
+    "LFM3_ELSEWHERE",
+    "LIQUID_MODELS",
     "LLM_MODEL_CATALOG",
 ]

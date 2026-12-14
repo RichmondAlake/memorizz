@@ -45,7 +45,7 @@ isolation declaration. Create it with `memorizz harness init`; see the
 
 | Variable | Example |
 |---|---|
-| `MEMORIZZ_DEFAULT_LLM_PROVIDER` | `openai`, `anthropic`, `ollama`, `azure`, `openrouter` |
+| `MEMORIZZ_DEFAULT_LLM_PROVIDER` | `openai`, `anthropic`, `ollama`, `azure`, `openrouter`, `liquid` |
 | `MEMORIZZ_DEFAULT_LLM_MODEL` | Provider model or deployment name |
 | `MEMORIZZ_DEFAULT_EMBEDDING_PROVIDER` | `openai`, `ollama`, `huggingface` (a local Sentence Transformers model or folder), or another registered provider |
 | `MEMORIZZ_DEFAULT_EMBEDDING_MODEL` | Embedding model name |
@@ -162,6 +162,7 @@ OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 GEMINI_API_KEY=
 OPENROUTER_API_KEY=
+LIQUID_API_KEY=
 TAVILY_API_KEY=
 FIRECRAWL_API_KEY=
 EXA_API_KEY=

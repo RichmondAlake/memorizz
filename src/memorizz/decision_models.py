@@ -30,7 +30,8 @@ translated. A decision model is one of:
 
 - ``"d1"``: ``LiquidAI/d1-2B`` on this machine (torch and transformers,
   about 4 GB; ``"d1:<model id>"`` for another).
-- ``"liquid"``: Liquid's hosted ``d1.1`` (``LIQUID_API_KEY``).
+- ``"liquid"``: Liquid's hosted ``d1.2`` (``LIQUID_API_KEY``;
+  ``"liquid:d1.3"`` or ``"liquid:d1.3-ultra"`` for another).
 - ``"jev"``: TypeSafe's Jev (``TYPESAFE_API_KEY``).
 - ``"openai_decisions"``: OpenAI's Decisions API, ``gpt-6-luna``
   (``OPENAI_API_KEY``).
@@ -57,15 +58,31 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 logger = logging.getLogger(__name__)
 
 D1_MODEL = "LiquidAI/d1-2B"
 # The revision MemoRizz was tested with. The model runs its own code
-# (trust_remote_code), so the default model is pinned to it.
-D1_REVISION = "10e7671d44e4b37700020b1eed3f594c5f2af0b4"
+# (trust_remote_code), so the default model is pinned to it. This one loads
+# on transformers 5.19 to 5.24; the revision before it stopped at 5.22.
+D1_REVISION = "8d1a2371d74692795ed438fef5c425f2978c80f0"
+# The first transformers release d1's own code does not load on (it fails
+# inside the model's code, with an error that does not name the cause).
+D1_TRANSFORMERS_BELOW = (5, 25)
 # Padded tokens in one forward pass off CUDA. The model's default of 65,536
 # suits a data-centre GPU; on a 16 GB laptop long states page out the machine.
 D1_TOKEN_BUDGET = 6000
@@ -76,13 +93,18 @@ SYSTEM_ONE: Dict[str, Dict[str, str]] = {
     "liquid": {
         "url": "https://api.liquid.ai/decisions/v1/systemone",
         "env": "LIQUID_API_KEY",
-        "model": "d1.1",
+        # d1 and d1.1 are deprecated; Liquid names d1.2 as the replacement.
+        "model": "d1.2",
     },
     "jev": {
         "url": "https://api.typesafe.ai/v1/systemone",
         "env": "TYPESAFE_API_KEY",
         "model": "jev-1.14.0",
     },
+}
+#: The other models a hosted endpoint serves, after its default.
+HOSTED_MODELS: Dict[str, Tuple[str, ...]] = {
+    "liquid": ("d1.2", "d1.3", "d1.2-ultra", "d1.3-ultra"),
 }
 DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 
@@ -237,6 +259,23 @@ def option_probabilities(
     return dict(sorted(probabilities.items(), key=lambda item: -float(item[1])))
 
 
+def answer_summary(answers: Optional[Mapping[str, Any]]) -> str:
+    """One line for a set of answers: ``episodic 0.12 · kind: fact 0.87``."""
+    parts = []
+    for name, answer in (answers or {}).items():
+        p = probability_yes(answer)
+        if p is not None:
+            parts.append(f"{name} {p:.2f}")
+            continue
+        options = option_probabilities(answer)
+        if options:
+            best, confidence = next(iter(options.items()))
+            parts.append(f"{name}: {best} {float(confidence):.2f}")
+        else:
+            parts.append(f"{name}: no answer")
+    return " · ".join(parts)
+
+
 # -- configuration --------------------------------------------------------------
 
 
@@ -378,8 +417,76 @@ def _local_device() -> str:
     return "cpu"
 
 
+def _d1_version_problem(model_id: str) -> Optional[str]:
+    """Why d1 failed to load, when the installed transformers is newer than
+    the model's own code supports; None when that is not the reason."""
+    if model_id != D1_MODEL:
+        return None
+    try:
+        import transformers
+    except ImportError:
+        return None
+    found = tuple(
+        int(part) if part.isdigit() else 0
+        for part in str(transformers.__version__).split(".")[:2]
+    )
+    if found < D1_TRANSFORMERS_BELOW:
+        return None
+    ceiling = ".".join(str(part) for part in D1_TRANSFORMERS_BELOW)
+    return (
+        f"{model_id} runs its own code, which does not load on transformers "
+        f"{transformers.__version__}. It was tested on 5.19 to 5.24: "
+        f"pip install 'transformers>=5.19,<{ceiling}'"
+    )
+
+
+_LOADS = threading.local()
+
+
+@contextmanager
+def model_loads() -> Iterator[List[Dict[str, Any]]]:
+    """Collect the model loads this thread waits for inside the block: one
+    ``{"model", "started_at", "duration_ms"}`` per load. A decision model is
+    loaded on its first use in a process, which can take seconds; a caller
+    timing a decision uses this to tell that wait from the decision."""
+    previous = getattr(_LOADS, "rows", None)
+    rows: List[Dict[str, Any]] = []
+    _LOADS.rows = rows
+    try:
+        yield rows
+    finally:
+        _LOADS.rows = previous
+
+
+def note_model_load(model: str, started_at: datetime, seconds: float) -> None:
+    """Tell the enclosing ``model_loads()`` block, if any, that this thread
+    just spent ``seconds`` loading ``model`` (or waiting for its load)."""
+    rows = getattr(_LOADS, "rows", None)
+    if rows is not None:
+        rows.append(
+            {
+                "model": str(model),
+                "started_at": started_at,
+                "duration_ms": round(max(0.0, seconds) * 1000, 3),
+            }
+        )
+
+
 def _local_model(model_id: str) -> Any:
     """d1 (or another System One model) loaded once for the process."""
+    model = _LOCAL_MODELS.get(model_id)
+    if model is not None:
+        return model
+    # The first caller loads it and any other waits on the lock: both spent
+    # this time on the load, not on their decision.
+    started_at = datetime.now(timezone.utc)
+    started = time.perf_counter()
+    model = _load_local_model(model_id)
+    note_model_load(model_id, started_at, time.perf_counter() - started)
+    return model
+
+
+def _load_local_model(model_id: str) -> Any:
     with _LOCAL_LOCK:
         model = _LOCAL_MODELS.get(model_id)
         if model is not None:
@@ -400,9 +507,17 @@ def _local_model(model_id: str) -> Any:
         if model_id == D1_MODEL:
             options["revision"] = D1_REVISION
         try:
-            model = AutoModel.from_pretrained(model_id, dtype=dtype, **options)
-        except TypeError:
-            model = AutoModel.from_pretrained(model_id, torch_dtype=dtype, **options)
+            try:
+                model = AutoModel.from_pretrained(model_id, dtype=dtype, **options)
+            except TypeError:
+                model = AutoModel.from_pretrained(
+                    model_id, torch_dtype=dtype, **options
+                )
+        except Exception as exc:
+            problem = _d1_version_problem(model_id)
+            if problem is None:
+                raise
+            raise RuntimeError(problem) from exc
         model = model.to(device)
         engine = getattr(model, "engine", None)
         if device != "cuda" and engine is not None and hasattr(engine, "token_budget"):
@@ -708,6 +823,82 @@ class Decider:
         return _llm_answers(reply, questions)
 
 
+class ObservedDecider:
+    """A decider that reports each call it answers.
+
+    ``report`` receives one dict per call: ``feature`` (what asked),
+    ``model`` and ``backend``, ``count`` (states read), ``started_at`` (UTC),
+    ``duration_ms``, ``status`` and ``answers`` (one line per state, at most
+    twenty). It never receives the text that was read. A failing ``report``
+    is ignored.
+
+    A call that had to load its model first (the first use in a process)
+    also carries ``loads``, one ``{"model", "started_at", "duration_ms"}``
+    per load; ``started_at`` and ``duration_ms`` then describe the decision
+    alone, after the load.
+    """
+
+    REPORTED = 20
+
+    def __init__(
+        self,
+        decider: "Decider",
+        feature: str,
+        report: Callable[[Dict[str, Any]], None],
+    ) -> None:
+        self._decider = decider
+        self._feature = feature
+        self._report = report
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._decider, name)
+
+    def _observe(self, count: int, call: Callable[[], Any]) -> Any:
+        started_at = datetime.now(timezone.utc)
+        started = time.perf_counter()
+        status, result = "error", None
+        loads: List[Dict[str, Any]] = []
+        try:
+            with model_loads() as loads:
+                result = call()
+            status = "success"
+            return result
+        finally:
+            rows = result if isinstance(result, list) else [result]
+            total_ms = (time.perf_counter() - started) * 1000
+            load_ms = min(total_ms, sum(row["duration_ms"] for row in loads))
+            try:
+                self._report(
+                    {
+                        "feature": self._feature,
+                        "model": self._decider.label,
+                        "backend": self._decider.backend,
+                        "count": count,
+                        "started_at": started_at + timedelta(milliseconds=load_ms),
+                        "duration_ms": round(total_ms - load_ms, 3),
+                        "loads": list(loads),
+                        "status": status,
+                        "answers": [
+                            answer_summary(row)
+                            for row in rows[: self.REPORTED]
+                            if isinstance(row, Mapping)
+                        ],
+                    }
+                )
+            except Exception as exc:  # telemetry never breaks a decision
+                logger.debug("A decision could not be reported: %s", exc)
+
+    def decide(self, state: Any, questions: Questions) -> Answers:
+        return self._observe(1, lambda: self._decider.decide(state, questions))
+
+    def decide_many(self, items: Sequence[Tuple[Any, Questions]]) -> List[Answers]:
+        items = list(items)
+        return self._observe(len(items), lambda: self._decider.decide_many(items))
+
+    def yes(self, state: Any, question: Mapping[str, Any]) -> Optional[float]:
+        return probability_yes(self.decide(state, {"q": dict(question)})["q"])
+
+
 def decider(
     value: Any,
     *,
@@ -901,11 +1092,15 @@ __all__ = [
     "KEEP",
     "MEMORY_KIND",
     "MEMORY_KINDS",
+    "ObservedDecider",
     "READ_ROUTES",
     "RELATION",
     "RELATIONS",
     "RELATION_ACTIONS",
     "RELEVANT",
+    "answer_summary",
+    "model_loads",
+    "note_model_load",
     "boundary_state",
     "cache_state",
     "choice",

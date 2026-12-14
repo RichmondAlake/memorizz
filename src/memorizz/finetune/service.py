@@ -26,7 +26,13 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from ..enums.memory_type import MemoryType
 from ..extras import install_command
-from .bases import base_models, default_base, describe_format, resolve_base
+from .bases import (
+    base_models,
+    default_base,
+    describe_format,
+    load_problem,
+    resolve_base,
+)
 from .formats import default_format, render, to_jsonl, unsloth_bundle
 from .models import (
     FINAL_RUN_STATES,
@@ -1047,6 +1053,9 @@ class FineTuning:
             raise FineTuningError(
                 f"{base.model_id} cannot be trained as a {dataset.kind} model"
             )
+        problem = load_problem(base.model_id)
+        if problem:
+            raise FineTuningError(problem)
         if backend == "auto":
             backend = (
                 "unsloth"
@@ -1614,12 +1623,26 @@ class FineTuning:
         from .inference import DecisionModel
 
         path = self.model_dir(run_id)
+        model = self._models.get(path)
+        if model is not None:
+            return model
+        import time
+        from datetime import datetime, timezone
+
+        from ..decision_models import note_model_load
+
+        # Loading (or waiting for another caller's load) is reported apart
+        # from the decision that needed it.
+        started_at, started = datetime.now(timezone.utc), time.perf_counter()
         with self._lock:
             model = self._models.get(path)
             if model is None:
                 model = self._models[path] = DecisionModel(path)
                 while len(self._models) > 2:
                     self._models.pop(next(iter(self._models)))
+        note_model_load(
+            f"fine-tuned model {run_id}", started_at, time.perf_counter() - started
+        )
         return model
 
     def evaluate(

@@ -549,6 +549,10 @@ class MemAgent:
     # the user's message does not write the same facts again.
     _turn_entity_tool_writes = _ContextLocal(list)
     _cache_bypass_reason = _ContextLocal()
+    # True in the copy of the context that background memory upkeep runs in:
+    # what it records is written straight to the trace store, since the
+    # turn's own trace has usually been saved by then.
+    _in_upkeep = _ContextLocal()
     # Why the preflight skipped this turn's cache lookup (None: it didn't).
     _turn_cache_lookup_bypass = _ContextLocal()
     # Set when the turn's answer is a failure message (provider error,
@@ -2783,8 +2787,9 @@ class MemAgent:
         sections.append(
             "Current date and time: "
             + now_for_prompt(self._owner_time_zone(request_context))
-            + '. Work out relative dates ("tomorrow", "next Thursday") from '
-            "it, and write them as calendar dates in anything you save."
+            + ". Use it when the user's message involves a date: a relative "
+            'date they give (such as "tomorrow") is saved as the calendar '
+            "date it means. Otherwise do not bring up dates."
         )
 
         if request_context:
@@ -11914,12 +11919,7 @@ class MemAgent:
                         dedupe_parent_sources=policy.dedupe_parent_sources,
                         selection_ledger=self._last_selection_ledger,
                         scoring=self._retrieval_scoring(),
-                        rerank=_memory_reranker(
-                            query,
-                            agent_id=getattr(self, "agent_id", None),
-                            provider=getattr(self, "memory_provider", None),
-                            config=getattr(self, "reranker", None),
-                        ),
+                        rerank=self._recall_reranker(query),
                     )
                     if selected:
                         context["retrieved_memories"] = selected
@@ -13224,12 +13224,7 @@ class MemAgent:
                 limit = 5
             # With a reranker, more candidates are fetched than returned, so
             # it can promote a passage vector search ranked lower.
-            rerank = _memory_reranker(
-                query,
-                agent_id=getattr(self, "agent_id", None),
-                provider=getattr(self, "memory_provider", None),
-                config=getattr(self, "reranker", None),
-            )
+            rerank = self._recall_reranker(query)
             fetch = min(max(limit * 4, 20), 50) if rerank is not None else limit
             try:
                 raw = self._retrieve_knowledge_candidates(
@@ -14267,6 +14262,7 @@ class MemAgent:
         """
 
         def _run() -> None:
+            self._in_upkeep = True
             try:
                 task()
             except Exception as exc:
@@ -15679,10 +15675,12 @@ class MemAgent:
         """The :class:`~memorizz.decision_models.Decider` a feature's switch
         names (``True``: the agent's decision model), or None when it is off
         or no model can answer (logged once per feature)."""
-        from ..decision_models import Decider, resolve
+        from ..decision_models import Decider, ObservedDecider, resolve
 
-        if isinstance(value, Decider):
+        if isinstance(value, ObservedDecider):
             return value
+        if isinstance(value, Decider):
+            return ObservedDecider(value, feature, self._record_decision)
         try:
             config = resolve(value, getattr(self, "decision_model", None))
         except (TypeError, ValueError) as exc:
@@ -15694,7 +15692,7 @@ class MemAgent:
         key = (config, id(config.function))
         found = cache.get(key)
         if found is not None:
-            return found
+            return ObservedDecider(found, feature, self._record_decision)
         from ..learning.consolidation import text_generator
 
         model = self.background_model
@@ -15718,7 +15716,180 @@ class MemAgent:
             self._decision_unavailable(feature, exc)
             return None
         cache[key] = found
-        return found
+        return ObservedDecider(found, feature, self._record_decision)
+
+    def _record_decision(self, report: Dict[str, Any]) -> None:
+        """One decision-model call (or rerank) as a trace event: what asked,
+        which model answered, how long it took and what it said. Never the
+        text that was read.
+
+        In a turn it joins the turn's trace. Background memory upkeep runs
+        after that trace is saved, so its decisions are written to the trace
+        store under the same turn.
+
+        A call that had to load its model first reports the load as its own
+        event, placed before the decision, so a slow first use reads as a
+        model load and not as a slow decision."""
+        feature = str(report.get("feature") or "decision")
+        feature = feature[4:] if feature.startswith("the ") else feature
+        answers = [str(line)[:240] for line in report.get("answers") or [] if line]
+        backend = str(report.get("backend") or "")[:40]
+        attributes: Dict[str, Any] = {
+            "decision_feature": feature[:80],
+            "decision_model": str(report.get("model") or "")[:160],
+            "decision_backend": backend,
+            "decision_count": int(report.get("count") or 0),
+        }
+        if len(answers) == 1:
+            attributes["decision_answer"] = answers[0]
+        for load in report.get("loads") or []:
+            self._record_decision_event(
+                kind="model_load",
+                operation="model.load",
+                title=f"Model load · {str(load.get('model') or '')[:120]}",
+                status="success",
+                duration_ms=load.get("duration_ms"),
+                started_at=load.get("started_at"),
+                attributes={
+                    "decision_feature": feature[:80],
+                    "decision_model": str(load.get("model") or "")[:160],
+                    "decision_backend": backend,
+                },
+                answers=[],
+            )
+        self._record_decision_event(
+            kind="model_decision",
+            operation="decision." + feature.replace(" ", "_"),
+            title=f"Decision · {feature}",
+            status=str(report.get("status") or "success"),
+            duration_ms=report.get("duration_ms"),
+            # Reported when the call ends; the row is placed where it began.
+            started_at=report.get("started_at"),
+            attributes=attributes,
+            answers=answers,
+        )
+
+    def _record_decision_event(
+        self,
+        *,
+        kind: str,
+        operation: str,
+        title: str,
+        status: str,
+        duration_ms: Any,
+        started_at: Any,
+        attributes: Dict[str, Any],
+        answers: List[str],
+    ) -> None:
+        if self._in_upkeep:
+            if not self._current_root_trace_id or self.memory_provider is None:
+                return
+            try:
+                from ..observability import ObservabilityRecorder
+
+                identity = {
+                    key: value
+                    for key, value in self._trace_identity_payload().items()
+                    if value is not None and key not in ("timestamp", "schema_version")
+                }
+                stored = {**attributes, "decision_background": True}
+                if kind == "model_decision":
+                    stored["decision_answers"] = answers
+                ObservabilityRecorder(self.memory_provider, identity).record_event(
+                    operation,
+                    kind=kind,
+                    status=status,
+                    duration_ms=duration_ms,
+                    timestamp=started_at,
+                    attributes=stored,
+                )
+            except Exception as exc:
+                logger.debug("A background decision was not traced: %s", exc)
+            return
+        span_id = f"decision:{uuid.uuid4()}"
+        event_time: Dict[str, Any] = {}
+        if isinstance(started_at, datetime):
+            event_time["timestamp"] = (
+                started_at.astimezone(timezone.utc)
+                .replace(tzinfo=None)
+                .isoformat(timespec="milliseconds")
+                + "Z"
+            )
+        content = (
+            {**attributes, "answers": answers}
+            if kind == "model_decision"
+            else attributes
+        )
+        self._emit_stream_event(
+            "trace",
+            {
+                **event_time,
+                "trace_kind": kind,
+                "title": title,
+                "trace_id": span_id,
+                "span_id": span_id,
+                "parent_span_id": self._current_parent_span_id
+                or self._current_root_trace_id,
+                "status": status,
+                "duration_ms": duration_ms,
+                "content": json.dumps(
+                    content,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ),
+                **attributes,
+            },
+        )
+
+    def _recall_reranker(self, query: str) -> Any:
+        """This agent's reranker bound to ``query`` (``texts -> scores``), or
+        None without one. Each use is traced like a decision."""
+        rerank = _memory_reranker(
+            query,
+            agent_id=getattr(self, "agent_id", None),
+            provider=getattr(self, "memory_provider", None),
+            config=getattr(self, "reranker", None),
+        )
+        if rerank is None:
+            return None
+        config = getattr(self, "reranker", None)
+        label = getattr(config, "label", None) or "the store's reranker"
+        backend = getattr(config, "provider", None) or "store"
+
+        from ..decision_models import model_loads
+
+        def observed(texts: List[str]) -> List[float]:
+            started_at = datetime.now(timezone.utc)
+            started = time.perf_counter()
+            status = "error"
+            loads: List[Dict[str, Any]] = []
+            try:
+                with model_loads() as loads:
+                    scores = rerank(texts)
+                status = "success"
+                return scores
+            finally:
+                total_ms = (time.perf_counter() - started) * 1000
+                load_ms = min(total_ms, sum(row["duration_ms"] for row in loads))
+                try:
+                    self._record_decision(
+                        {
+                            "feature": "reranking",
+                            "model": label,
+                            "backend": backend,
+                            "count": len(texts),
+                            "started_at": started_at + timedelta(milliseconds=load_ms),
+                            "duration_ms": round(total_ms - load_ms, 3),
+                            "loads": list(loads),
+                            "status": status,
+                            "answers": [f"{len(texts)} passages scored"],
+                        }
+                    )
+                except Exception as exc:
+                    logger.debug("A rerank could not be traced: %s", exc)
+
+        return observed
 
     def _read_routes(self, query: Any, policy: Any) -> Optional[Dict[str, float]]:
         """P(needed) for episodic, semantic and procedural memory, from the
@@ -15734,9 +15905,7 @@ class MemAgent:
         from ..decision_models import READ_ROUTES, probability_yes
 
         try:
-            answers = self._timed_memory_read(
-                "read_routing", decider.decide, text[:4000], READ_ROUTES
-            )
+            answers = decider.decide(text[:4000], READ_ROUTES)
         except Exception as exc:
             logger.warning("Read routing failed; searching every store: %s", exc)
             return None
@@ -17168,6 +17337,7 @@ class MemAgent:
         """
 
         def _run() -> None:
+            self._in_upkeep = True
             try:
                 task()
             except Exception as exc:

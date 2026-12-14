@@ -3,8 +3,8 @@
 A base model's family decides how examples are written for it: Qwen3
 embeddings take ``Instruct: …\\nQuery: …`` queries and bare documents,
 EmbeddingGemma takes ``task: … | query: …`` and ``title: … | text: …``, and
-a small LM reads one chat prompt with lettered options (the pplx-decider /
-Unsloth decision format) and answers with the letter.
+a small LM (Qwen3, Liquid's LFM3) reads one chat prompt with lettered options
+(the pplx-decider / Unsloth decision format) and answers with the letter.
 """
 
 from __future__ import annotations
@@ -89,6 +89,19 @@ BASE_MODELS: List[BaseModel] = [
         "option letters (pplx-decider / Unsloth decision style). LoRA.",
     ),
     BaseModel(
+        "LiquidAI/LFM3-1.7B",
+        "Liquid LFM3 1.7B (small LM)",
+        "lfm3",
+        ("decision",),
+        "lm",
+        "1.7B",
+        3.4,
+        "Liquid's LFM3, read the same way as Qwen3 0.6B: lettered options, "
+        "its reasoning switched off, LoRA on every linear layer. About three "
+        "times the parameters. Needs transformers 5.23 or later; LFM Open "
+        "License v1.0 (free under $10M annual revenue).",
+    ),
+    BaseModel(
         "cross-encoder/ms-marco-MiniLM-L6-v2",
         "MS MARCO MiniLM-L6",
         "cross-encoder",
@@ -151,10 +164,49 @@ def resolve_base(model_id: str, kind: str) -> BaseModel:
         and any(t in name for t in ("qwen3", "gemma", "llama", "smol", "lfm"))
         and "embed" not in name
     ):
-        family, backbone = "qwen3", "lm"
+        family, backbone = ("lfm3" if "lfm3" in name else "qwen3"), "lm"
     else:
         family, backbone = "sentence-transformers", "embedding"
     return BaseModel(model_id, model_id, family, (kind,), backbone, "?", 0.0)
+
+
+#: The oldest transformers release that can load a family of base model.
+MIN_TRANSFORMERS = {"lfm3": (5, 23)}
+
+
+def load_problem(model_id: str) -> Optional[str]:
+    """Why this base model cannot be loaded on this machine, or None.
+
+    LFM3 is in transformers from 5.23; an older release fails with an error
+    about an unknown architecture, which says nothing about the fix."""
+    name = str(model_id or "").lower()
+    needed = next(
+        (version for family, version in MIN_TRANSFORMERS.items() if family in name),
+        None,
+    )
+    if needed is None:
+        return None
+    try:
+        import transformers
+    except ImportError:
+        return None  # reported with the other missing packages
+    found = tuple(
+        int(part) if part.isdigit() else 0
+        for part in str(transformers.__version__).split(".")[:2]
+    )
+    if found >= needed:
+        return None
+    # Capped where Liquid's d1 decision model stops loading, so the upgrade
+    # does not trade one Liquid model for the other.
+    from ..decision_models import D1_TRANSFORMERS_BELOW
+
+    wanted = ".".join(str(part) for part in needed)
+    ceiling = ".".join(str(part) for part in D1_TRANSFORMERS_BELOW)
+    return (
+        f"{model_id} needs transformers {wanted} or later; this machine has "
+        f"{transformers.__version__}. Upgrade with: "
+        f"pip install 'transformers>={wanted},<{ceiling}'"
+    )
 
 
 # -- rendering ---------------------------------------------------------------
@@ -273,6 +325,7 @@ __all__ = [
     "embed_document",
     "embed_query",
     "lm_messages",
+    "load_problem",
     "render_state",
     "resolve_base",
 ]

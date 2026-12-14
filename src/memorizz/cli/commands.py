@@ -177,6 +177,7 @@ def cmd_provider(session, args: str):
             "huggingface",
             "mlx",
             "openrouter",
+            "liquid",
         ):
             console.print(f"  • {prov}")
         console.print("Usage: /provider <name>")
@@ -1359,6 +1360,7 @@ _LOGIN_PROVIDERS = [
     ("gemini", "GEMINI_API_KEY", "Google Gemini — LLM"),
     ("azure", "AZURE_OPENAI_API_KEY", "Azure OpenAI"),
     ("openrouter", "OPENROUTER_API_KEY", "OpenRouter — many models, one key"),
+    ("liquid", "LIQUID_API_KEY", "Liquid AI — LFM3 models and d1 decisions"),
     ("ollama", "", "Ollama Cloud — sign in for ':cloud' models (e.g. glm-5.2:cloud)"),
     ("tavily", "TAVILY_API_KEY", "Tavily — internet search"),
     ("firecrawl", "FIRECRAWL_API_KEY", "Firecrawl — internet search"),

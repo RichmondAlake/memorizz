@@ -359,6 +359,8 @@ def _model_provider_and_name(model: Any) -> Tuple[str, str]:
             provider = "anthropic"
         elif "gemini" in cls_name or "google" in cls_name:
             provider = "gemini"
+        elif "liquid" in cls_name:
+            provider = "liquid"
     return provider, name
 
 

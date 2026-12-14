@@ -1267,7 +1267,7 @@ def _decision_model_groups(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Options for the decision-model select: none, automatic, the background
     model, d1 on this machine, the hosted ones (marked when their key is
     missing) and decision models fine-tuned in this store."""
-    from ...decision_models import BACKENDS, SYSTEM_ONE
+    from ...decision_models import BACKENDS, HOSTED_MODELS, SYSTEM_ONE
     from ...reranking import _local_ready
 
     def needs(env: Optional[str]) -> str:
@@ -1275,11 +1275,12 @@ def _decision_model_groups(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
     hosted = [
         {
-            "value": f"{name}:{BACKENDS[name]['model']}",
-            "label": f"{BACKENDS[name]['title']} · {BACKENDS[name]['model']}"
+            "value": f"{name}:{model}",
+            "label": f"{BACKENDS[name]['title']} · {model}"
             + needs(BACKENDS[name]["env"]),
         }
         for name in (*SYSTEM_ONE, "openai_decisions")
+        for model in HOSTED_MODELS.get(name, (BACKENDS[name]["model"],))
     ]
     groups = [
         {
@@ -1325,6 +1326,7 @@ _BACKGROUND_PROVIDERS = (
     "anthropic",
     "gemini",
     "openrouter",
+    "liquid",
     "azure",
     "ollama",
     "huggingface",

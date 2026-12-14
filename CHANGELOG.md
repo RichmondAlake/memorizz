@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.17.35 — 2026-12-14
+
+### Added
+
+- **Decision-model calls in the trace.** Read routing, the extraction gate,
+  tool selection, the cache verifier, dedupe, importance ratings and
+  reranking each add a `Decision · <feature>` row to the turn: the model that
+  answered, how long it took and its answer (`episodic 0.10 · semantic 0.97`),
+  never the text it read. They show in the Observability timeline and
+  waterfall and in the playground's trace panel. Decisions made after the
+  reply, in background memory upkeep, are written under the same turn. Read
+  routing was a `Memory retrieval · other` row before, and its time now
+  counts as model time; the others left no trace, and their time showed as
+  unaccounted. A local model's first-use load (`d1` takes several seconds)
+  is its own `Model load` row before the decision that needed it, so the
+  decision's time is the decision alone.
+- **Liquid AI as a model provider.** `Liquid("lfm3-1.7b")`, or
+  `{"provider": "liquid", "model": "lfm3-1.7b"}`, runs Liquid's LFM3 models
+  on the Liquid API with `LIQUID_API_KEY`: tools, streaming, JSON-schema
+  answers, and Liquid's `top_k` and `repetition_penalty`. LFM3 reasons before
+  every answer; the reasoning is reported apart from the answer, and an
+  output limit below 2,048 tokens is raised so the answer still fits. The
+  provider is offered wherever a model is chosen in the UI (chat model,
+  background model, default model, shared-memory refinement), in the CLI
+  (`/provider liquid`, `/login`, key auto-detection after OpenRouter) and to
+  agents created over MCP. Runs are priced from Liquid's list rates.
+  This release was tested with LFM3 on OpenRouter and Ollama and with `d1`
+  on this machine; the Liquid API itself and the hosted `d1.2` and `d1.3`
+  were built from Liquid's documentation and not called with a key.
+- **LFM3 without a Liquid key.** The model pickers list `lfm3:1.7b` on
+  Ollama, `liquid/lfm-3-1.7b` on OpenRouter and `LiquidAI/LFM3-1.7B-GGUF`
+  for a local llama.cpp server. On Ollama LFM3 runs with its reasoning
+  reported apart, like Qwen3 and DeepSeek R1.
+- **LFM3 as a base model for fine-tuned decision models:**
+  `LiquidAI/LFM3-1.7B`, read as a small LM (lettered options, reasoning off,
+  LoRA on every linear layer). A run on transformers older than 5.23 stops
+  with the upgrade command.
+- **`memorizz.llms.thinking`** separates reasoning a model writes inline as
+  `<think>…</think>` from its answer, for a whole reply and for a stream.
+
+### Changed
+
+- **`"d1"` loads on transformers 5.23 and 5.24.** The pinned revision of
+  `LiquidAI/d1-2B` stopped loading at transformers 5.23; the pin moves to
+  Liquid's newer revision, which loads on 5.19 to 5.24. Neither loads on
+  5.25 or later, where `"d1"` now stops with the command that installs a
+  supported release instead of an error from inside the model's code.
+- **The `huggingface`, `finetune` and `all` extras install transformers below
+  5.25.** A fresh install took the newest release, on which `"d1"` does not
+  load. 5.24 loads both `d1` and LFM3.
+- **The Memory lineage panel is a table.** One row per turn with a column
+  for each evidence stage (expected, retrieved, supplied, output-bound) and a
+  count in each; a turn that recorded references opens to list them under
+  their columns. A strip above counts turns, matches and supplied items, and
+  the "no artifact binding" note is said once instead of under every turn.
+  Before, every turn printed four headings and four "Not observed" lines.
+- **The date line in each turn's context no longer invites date lists.** It
+  told the model to work out "tomorrow" and "next Thursday"; a small model
+  (LFM3 1.7B) answered unrelated questions with those two dates. It now says
+  to use the date when the user's message involves one, and gives one
+  example.
+- **The hosted Liquid decision model is `d1.2`.** Liquid has deprecated `d1`
+  and `d1.1`. `"liquid"` alone now asks `d1.2`; `"liquid:d1.3"`,
+  `"liquid:d1.2-ultra"` and `"liquid:d1.3-ultra"` are offered in the
+  decision-model and reranker pickers. An agent saved with `"liquid:d1.1"`
+  still asks for `d1.1`.
+
 ## 0.17.34 — 2026-12-05
 
 ### Added

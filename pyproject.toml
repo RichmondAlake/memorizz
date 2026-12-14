@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "memorizz"
-version = "0.17.34"
+version = "0.17.35"
 description = "A memory management library and local agent CLI for Python"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -92,7 +92,8 @@ rerank = ["sentence-transformers>=5.0.0"]
 finetune = [
     "torch>=2.4.0",
     "sentence-transformers>=6.1.0",
-    "transformers>=5.19.0",
+    # Below 5.25: the code LiquidAI/d1-2B runs does not load on later releases.
+    "transformers>=5.19.0,<5.25",
     "huggingface-hub>=1.0.0",
     "accelerate>=1.0.0",
     "peft>=0.17.0",
@@ -104,7 +105,8 @@ finetune = [
 huggingface = [
     "numpy>=1.21,<2",
     "sentence-transformers>=6.1.0",
-    "transformers>=5.19.0",
+    # Below 5.25: the code LiquidAI/d1-2B runs does not load on later releases.
+    "transformers>=5.19.0,<5.25",
     "huggingface-hub>=1.0.0",
     "accelerate>=1.0.0",
 ]
@@ -201,7 +203,8 @@ all = [
     "faiss-cpu>=1.7.4",
     "numpy>=1.21,<2",
     "sentence-transformers>=6.1.0",
-    "transformers>=5.19.0",
+    # Below 5.25: the code LiquidAI/d1-2B runs does not load on later releases.
+    "transformers>=5.19.0,<5.25",
     "huggingface-hub>=1.0.0",
     "accelerate>=1.0.0",
     "torch>=2.4.0",

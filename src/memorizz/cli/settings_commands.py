@@ -70,6 +70,7 @@ SETTING_CHOICES = {
         "huggingface",
         "mlx",
         "openrouter",
+        "liquid",
         "local-openai",
     ),
     "MEMORIZZ_ORACLE_IN_DATABASE_EMBEDDING": ("true", "false"),
