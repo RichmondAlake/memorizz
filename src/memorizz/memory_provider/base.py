@@ -679,6 +679,8 @@ class MemoryProvider(ABC):
                 "parameters": tool_meta.get("parameters", {}),
                 "agent_id": agent_id,
             }
+            if tool_meta.get("origin"):
+                tool_doc["origin"] = tool_meta["origin"]
             previous = embedded.get(tool_doc["_id"])
             if previous and previous[0] == search_text(tool_doc):
                 tool_doc["embedding"] = previous[1]

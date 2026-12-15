@@ -184,11 +184,15 @@ nothing waiting. A real cycle counts what it stored for a person to review as
 `proposed_tool_revisions`, `proposed_standing_rules` and
 `proposed_persona_additions`.
 
-A dry run is a rehearsal, not a forecast. The jobs that ask the background
-model (stated facts, persona learning, tool review) ask it again in the real
-cycle, and a model does not answer the same way twice: the cycle that follows
-a dry run can propose something else, under other names, or nothing. A run stored before these jobs existed lists the seven it
-ran and still opens.
+The stated facts and entity changes a dry run shows are the ones the next
+cycle applies: the cycle uses the dry run's plan in place of asking the
+background model again, when it follows within 30 minutes in the same process
+and nothing was said in between. After a new turn, a restart or a longer wait
+it plans afresh. For persona learning and tool review a dry run is still a
+rehearsal, not a forecast: those jobs ask the model again in the real cycle,
+and a model does not answer the same way twice, so the cycle can propose
+something else, under other names, or nothing. A run stored before these jobs
+existed lists the seven it ran and still opens.
 
 Each job also carries `items`: one line per change with what it did, why,
 and whether it was applied, for example "Merged CFU and Counter Fraud Unit"

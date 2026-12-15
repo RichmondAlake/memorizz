@@ -416,6 +416,37 @@ def _emit_background_usage(model: Any, response: Any = None) -> None:
         logger.debug("Reporting background model usage failed", exc_info=True)
 
 
+def _same_stem(one: str, other: str) -> bool:
+    """Two forms of one word: "refund" and "refundable", "cancel" and
+    "cancellation". Numbers and codes have to match exactly."""
+    if one == other:
+        return True
+    if not (one.isalpha() and other.isalpha()):
+        return False
+    shared = 0
+    for left, right in zip(one, other):
+        if left != right:
+            break
+        shared += 1
+    return shared >= 5 or (shared >= 4 and shared == min(len(one), len(other)))
+
+
+def _value_rests_on(value: str, evidence: str) -> bool:
+    """Whether the quoted words say the value: they share a word, in any of
+    its forms. The extractor rewords ("a hotel room I can cancel for a
+    refund" becomes "refundable cancellation"), and a value that shared no
+    exact word with its quote used to be dropped as unsupported."""
+    value_words = set(re.findall(r"[a-z0-9]{3,}", value.casefold()))
+    if not value_words:
+        return True
+    evidence_words = set(re.findall(r"[a-z0-9]{3,}", evidence))
+    if value_words & evidence_words:
+        return True
+    return any(
+        _same_stem(word, said) for word in value_words for said in evidence_words
+    )
+
+
 def text_generator(model: Any) -> Optional[Callable[[str], str]]:
     """A one-prompt text call on any MemoRizz model, or None without one."""
     if model is None:
@@ -1977,8 +2008,7 @@ class MemoryConsolidator:
         # words have to say it.
         if evidence not in said:
             return None
-        value_words = set(re.findall(r"[a-z0-9]{3,}", value.casefold()))
-        if value_words and not value_words & set(re.findall(r"[a-z0-9]{3,}", evidence)):
+        if not _value_rests_on(value, evidence):
             return None
         wanted = MemoryConsolidator._stored_name(entity, known)
         existing = known.get((wanted, attribute))

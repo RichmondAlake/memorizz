@@ -347,3 +347,166 @@ def test_tools_and_personas_registered_again_add_no_rows(provider):
     finally:
         _delete_tagged("toolbox", "user_id LIKE :tag")
         _delete_tagged("personas")
+
+
+def test_a_search_for_one_agent_finds_the_tools_no_agent_owns(provider, monkeypatch):
+    """A toolbox handed to an agent that already had rows of its own (its
+    built-ins, after a save) was never found by meaning: the search matched
+    the agent's id exactly and left out the rows no agent owns."""
+    from memorizz.enums import MemoryType
+    from memorizz.long_term.procedural.toolbox import Toolbox
+    from memorizz.memagent import MemAgent
+
+    vector = [0.1] * _dimensions()
+    monkeypatch.setattr(
+        "memorizz.embeddings.get_embedding", lambda text, **kwargs: list(vector)
+    )
+
+    def saved(name):
+        # A tool row's agent has to exist (FK_TOOLBOX_AGENT).
+        agent = MemAgent(
+            name=name,
+            llm_config={"provider": "ollama", "model": "qwen2.5:7b"},
+            memory_provider=provider,
+        )
+        agent.save()
+        return agent.agent_id
+
+    agent_id, someone_else = saved(f"{TAG}-finds"), saved(f"{TAG}-someone-else")
+    owners = {"own": agent_id, "shared": None, "other": someone_else}
+    try:
+        for kind, owner in owners.items():
+            provider.store(
+                {
+                    "tool_id": f"{TAG}_{kind}",
+                    "name": f"{TAG}_{kind}",
+                    "description": "Look up the fare to a city.",
+                    "agent_id": owner,
+                    "embedding": vector,
+                },
+                memory_store_type=MemoryType.TOOLBOX,
+            )
+        found = {
+            row["name"]
+            for row in Toolbox(memory_provider=provider).get_most_similar_tools(
+                "the fare to Lisbon", limit=50, agent_id=agent_id
+            )
+        }
+        assert f"{TAG}_own" in found and f"{TAG}_shared" in found
+        assert f"{TAG}_other" not in found
+    finally:
+        _delete_tagged("toolbox")
+        for saved_id in (agent_id, someone_else):
+            provider.delete_memagent(saved_id, cascade=True)
+
+
+def test_an_agent_saved_again_keeps_one_persona_row(provider):
+    """Each start builds the persona again under a new id; the save used to
+    add a row for it every time."""
+    ids = set()
+    for _ in range(3):
+        agent = _agent(provider)
+        ids.add(agent.persona_manager.configuration_persona.persona_id)
+
+    assert len(ids) == 1
+    assert _tagged_rows("personas") == 1
+
+
+def test_two_agents_with_one_persona_definition_each_keep_theirs(provider):
+    """The second agent used to take the first one's row, which then loaded
+    with no persona."""
+    from memorizz.long_term.semantic.persona.persona import Persona
+    from memorizz.memagent import MemAgent
+
+    def build(name):
+        agent = MemAgent(
+            name=name,
+            llm_config={"provider": "ollama", "model": "qwen2.5:7b"},
+            memory_provider=provider,
+        )
+        agent.set_persona(Persona(name=f"{TAG} twin", goals="Greet people."))
+        agent.save()
+        return agent
+
+    agents = []
+    try:
+        agents = [build(f"{TAG}-twin-a"), build(f"{TAG}-twin-b")]
+        for agent in agents:
+            loaded = MemAgent.load(agent.agent_id, memory_provider=provider)
+            persona = loaded.persona_manager.configuration_persona
+            assert persona is not None and persona.goals == "Greet people."
+        assert _tagged_rows("personas") == 2
+    finally:
+        for agent in agents:
+            provider.delete_memagent(agent.agent_id)
+        _delete_tagged("personas")
+
+
+def test_tool_rows_say_where_the_tool_comes_from(provider):
+    from memorizz.long_term.procedural.toolbox import Toolbox
+    from memorizz.memagent import MemAgent
+
+    toolbox = Toolbox.from_functions(
+        [lookup_fare], memory_provider=provider, user_id=f"{TAG}-user"
+    )
+    agent = MemAgent(
+        name=f"{TAG}-tools",
+        llm_config={"provider": "ollama", "model": "qwen2.5:7b"},
+        memory_provider=provider,
+        toolbox=toolbox,
+    )
+    try:
+        agent.save()
+        with oracledb.connect(
+            user=settings["USER"], password=settings["PASSWORD"], dsn=settings["DSN"]
+        ) as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                "SELECT name, origin FROM toolbox "
+                "WHERE agent_id = :agent_id OR user_id = :owner",
+                {"agent_id": agent.agent_id, "owner": f"{TAG}-user"},
+            )
+            origin = dict(cursor.fetchall())
+        assert origin["lookup_fare"] == "custom"
+        assert origin["knowledge_base_lookup"] == "built_in"
+        assert all(origin.values())
+    finally:
+        provider.delete_memagent(agent.agent_id, cascade=True)
+        _delete_tagged("toolbox", "user_id LIKE :tag")
+
+
+def test_the_chat_gets_the_trace_of_a_turn(provider, monkeypatch):
+    """Oracle hands a trace record's content back parsed. The chat read it as
+    text, so no turn showed its activity once the page was loaded again."""
+    from memorizz.enums import MemoryType
+    from memorizz.observability import ObservabilityStore
+    from memorizz.ui import state
+    from memorizz.ui.routers import playground
+
+    memory_id = f"{TAG}-{uuid.uuid4().hex[:8]}"
+    record = ObservabilityStore(provider).record_trace_bundle(
+        trace_context={
+            "agent_id": f"{TAG}-agent",
+            "memory_id": memory_id,
+            "thread_id": memory_id,
+            "root_trace_id": str(uuid.uuid4()),
+            "turn_id": str(uuid.uuid4()),
+        },
+        events=[
+            {"trace_kind": "turn_start", "title": "Agent turn started"},
+            {"trace_kind": "model_call", "title": "Model call"},
+        ],
+    )
+    monkeypatch.setitem(state._state, "provider", provider)
+    try:
+        rows = playground._load_thread_trace_bundles(
+            agent_id=f"{TAG}-agent", memory_id=memory_id
+        )
+        assert len(rows) == 1
+        shown = playground._serialize_thread_message(rows[0])
+        assert [event["trace_kind"] for event in shown["trace_events"]] == [
+            "turn_start",
+            "model_call",
+        ]
+    finally:
+        provider.delete_by_id(record["record_id"], MemoryType.SHARED_MEMORY)

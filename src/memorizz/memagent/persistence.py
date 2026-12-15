@@ -18,6 +18,7 @@ from contextvars import ContextVar
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from ..enums import ApplicationMode, MemoryType
+from ..long_term.procedural.toolbox.indexing import tool_origin
 from ..task_decomposition import normalize_delegation_config
 from .constants import DEFAULT_INSTRUCTION, DEFAULT_MAX_STEPS
 
@@ -97,6 +98,8 @@ def save_agent(agent):
             agent.mcp_servers = agent.mcp_manager.configure_servers(
                 getattr(agent, "mcp_servers", None) or []
             )
+
+        _claim_persona(agent)
 
         # Serialize tools from tool manager
         tools_to_save = _serialize_tools_for_save(agent)
@@ -282,6 +285,7 @@ def save_agent(agent):
                 else None
             ),
             automations_enabled=bool(getattr(agent, "automations_enabled", True)),
+            capability_requests=bool(getattr(agent, "capability_requests", True)),
             default_timezone=getattr(agent, "default_timezone", None),
             embedding_provider=getattr(agent, "embedding_provider", None),
             embedding_config=getattr(agent, "embedding_config", None),
@@ -394,6 +398,50 @@ def _record_value(record: Any, name: str) -> Any:
     if isinstance(record, dict):
         return record.get(name)
     return getattr(record, name, None)
+
+
+def _claim_persona(agent) -> None:
+    """Settle which stored persona this save writes to.
+
+    A script builds its persona again on every start, each time under a new
+    id, and a store that keeps personas as rows of their own gained a row per
+    save. So the same definition built again keeps the id the agent's stored
+    persona has. And a row is one agent's: when the persona's row already
+    belongs to another agent (two agents built from one definition), this
+    agent gets a row of its own instead of taking that one.
+    """
+    from ..learning.persona_learning import persona_of
+    from ..long_term.semantic.persona.persona import Persona
+
+    manager = getattr(agent, "persona_manager", None)
+    live = manager.configuration_persona if manager else None
+    provider = agent.memory_provider
+    if live is None or not agent.agent_id:
+        return
+    stored = None
+    if hasattr(provider, "retrieve_memagent"):
+        try:
+            stored = persona_of(provider.retrieve_memagent(agent.agent_id))
+        except Exception as exc:
+            logger.debug("Stored persona unavailable: %s", exc)
+    if stored is not None and str(stored.persona_id) == str(live.persona_id):
+        return
+    if stored is not None and live.same_definition(stored):
+        live.persona_id = stored.persona_id
+        live._storage_id = getattr(stored, "_storage_id", None) or live._storage_id
+        live.created_at = stored.created_at or live.created_at
+        return
+    if not live._storage_id:
+        return
+    try:
+        row = Persona.retrieve_persona(live._storage_id, provider) or {}
+    except Exception as exc:
+        logger.debug("Persona row unavailable: %s", exc)
+        return
+    owner = row.get("agent_id") if isinstance(row, dict) else None
+    if owner and str(owner) != str(agent.agent_id):
+        live.persona_id = Persona.generate_persona_id()
+        live._storage_id = None
 
 
 def _with_kept_fields(agent, model):
@@ -521,6 +569,12 @@ def _serialize_tools_for_save(agent):
                 "import_reference": tool_meta.get("import_reference"),
                 "type": tool_meta.get("type", "function"),
                 "agent_id": agent.agent_id,
+                "origin": tool_origin(
+                    agent.tool_manager.get_tool_callable(
+                        str(tool_meta.get("name") or "")
+                    ),
+                    tool_meta,
+                ),
             }
             serializable_tools.append(serializable_tool)
 
@@ -899,6 +953,7 @@ def _saved_settings(saved_memagent: Any) -> Dict[str, Any]:
         "skill_paths": skill_paths,
         "mcp_servers": mcp_servers,
         "automations_enabled": _bool_or(field("automations_enabled", True), True),
+        "capability_requests": _bool_or(field("capability_requests", True), True),
         "default_timezone": default_timezone,
         "self_aware": _bool_or(field("self_aware", False), False),
         "self_aware_config": _dict_or_none(field("self_aware_config")),
@@ -1504,6 +1559,10 @@ def _refresh_mcp_servers(agent, servers) -> None:
         agent.with_mcp_servers(servers or [])
 
 
+def _refresh_capability_requests(agent, enabled) -> None:
+    agent.with_capability_requests(_bool_or(enabled, True))
+
+
 def _refresh_automations(agent, enabled, default_timezone) -> None:
     if (
         enabled == bool(agent.automations_enabled)
@@ -1621,6 +1680,7 @@ _REFRESH_STEPS: Tuple[Tuple[Tuple[str, ...], Callable[..., None]], ...] = (
     (("skill_paths",), _refresh_skill_paths),
     (("mcp_servers",), _refresh_mcp_servers),
     (("automations_enabled", "default_timezone"), _refresh_automations),
+    (("capability_requests",), _refresh_capability_requests),
     (("self_aware", "self_aware_config"), _refresh_self_aware),
     (
         ("continual_learning", "continual_learning_config", "learning_control_plane"),

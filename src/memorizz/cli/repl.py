@@ -211,6 +211,7 @@ def _stream_turn(session, query: str) -> None:
         try:
             stream = session.agent.run_stream_events(
                 query,
+                connect_controls=True,
                 memory_id=session.memory_id,
                 thread_id=session.thread_id,
                 user_id=session.user_id,

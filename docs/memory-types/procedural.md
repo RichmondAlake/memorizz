@@ -42,6 +42,27 @@ registration does not construct an LLM. Avoid using `@toolbox.register_tool` as
 a normal decorator: the low-level registration method returns a tool ID rather
 than the original function.
 
+A saved agent's built-in tools (knowledge lookup, timers, automations and the
+rest) are stored in the same toolbox as yours, so that tool routing can pick
+among all of them. Each row has an `origin`: `custom` for a function you
+registered, `built_in` for one that ships with MemoRizz, `mcp` for a tool of
+a connected MCP server. Filter on it to see your own:
+
+```python
+mine = [
+    row for row in provider.list_all(MemoryType.TOOLBOX)
+    if row.get("origin") == "custom"
+]
+```
+
+On Oracle it is the `origin` column (`SELECT name FROM toolbox WHERE origin =
+'custom'`), added to an existing schema at startup or by migration
+`018_toolbox_origin.sql`. Rows written before 0.17.37 have no origin until
+the tool is registered or its agent is saved again.
+
+A tool search for one agent covers the agent's own rows and the rows no agent
+owns, which is where `Toolbox.from_functions(...)` puts a toolbox.
+
 Tool schemas are capability descriptions, not authority. Apply a
 [`ToolPolicy`](../guides/tools-and-approvals.md) to side effects and use host
 approval for mutations.

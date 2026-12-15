@@ -229,12 +229,11 @@ class Persona:
             A predefined role for the agent (e.g., GENERAL, ASSISTANT, etc.) or
             the string value of a role. Defaults to ``RoleType.GENERAL``.
         goals : str, optional
-            Custom goals. For a predefined role other than ``GENERAL`` they
-            are appended to the role's own goals; for ``GENERAL`` or a role of
-            your own they replace the general filler, which only fills an
-            empty field.
+            Your own goals, used as written. A role's stock goals fill the
+            field only when you leave it empty.
         background : str, optional
-            Custom background, combined with the role's in the same way.
+            Your own background, used as written; the role's stock
+            background fills an empty field in the same way.
         persona_id : str, optional
             A unique identifier for the persona. If not provided, one will be
             generated.
@@ -257,23 +256,13 @@ class Persona:
             self.role = role.value
             role_enum = role
 
-        default_goals = PREDEFINED_INFO[role_enum]["goals"]
-        default_background = PREDEFINED_INFO[role_enum]["background"]
-        if role_enum is RoleType.GENERAL:
-            # The general role's text is filler for an empty field. It also
-            # stands in for a role of the user's own ("Harbour pilot"), where
-            # "a general-purpose agent" in front of their words contradicts them.
-            self.goals = str(goals).strip() if goals else default_goals
-            self.background = (
-                str(background).strip() if background else default_background
-            )
-        else:
-            self.goals = f"{default_goals} {goals}".strip() if goals else default_goals
-            self.background = (
-                f"{default_background} {background}".strip()
-                if background
-                else default_background
-            )
+        # A role's stock text is filler for an empty field. In front of the
+        # author's own words it changes what they wrote: "manage schedules
+        # and daily tasks" ahead of "a careful travel researcher".
+        own_goals = str(goals or "").strip()
+        own_background = str(background or "").strip()
+        self.goals = own_goals or PREDEFINED_INFO[role_enum]["goals"]
+        self.background = own_background or PREDEFINED_INFO[role_enum]["background"]
 
         self.guardrails: List[str] = normalize_guardrails(guardrails)
         # Constructing a persona is host code, which may set these too; the
@@ -453,6 +442,15 @@ class Persona:
         "standing_rules",
         "version",
     )
+
+    def same_definition(self, other: "Persona") -> bool:
+        """Whether ``other`` is this persona as written: the same name,
+        role, goals, background, guardrails and standing rules at the same
+        version. The ids may differ."""
+        return all(
+            (getattr(self, name, None) or None) == (getattr(other, name, None) or None)
+            for name in self._DEFINITION_FIELDS
+        )
 
     def _adopt_identical_row(self, provider: MemoryProvider) -> bool:
         """Use the stored row that already holds this exact persona.

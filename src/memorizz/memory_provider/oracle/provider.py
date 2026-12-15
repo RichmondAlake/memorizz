@@ -620,6 +620,8 @@ _OPTIONAL_FIELDS: Dict[MemoryType, tuple] = {
     # The record's fields without a column of their own (migration 014).
     MemoryType.SHORT_TERM_MEMORY: (_c("metadata", kind="json_spread", default=dict),),
     MemoryType.SEMANTIC_CACHE: (_c("last_accessed", kind="epoch"),),
+    # Where a tool comes from: built_in, custom or mcp (migration 018).
+    MemoryType.TOOLBOX: (_c("origin"),),
 }
 
 
@@ -1005,6 +1007,7 @@ _AGENT_TOOL_FIELDS = (
     _c("import_reference"),
     _c("user_id"),
     _c("memory_id", kind="plain_or"),
+    _c("origin"),
     _c("embedding", kind="vector"),
 )
 
@@ -1026,6 +1029,7 @@ _MEMAGENT_TOOL_FIELDS = (
     _c("queries", kind="json", default=list),
     _c("import_reference"),
     _c("user_id"),
+    _c("origin"),
 )
 
 
@@ -2158,6 +2162,7 @@ class OracleProvider(
             ("queries", "CLOB"),
             ("import_reference", "VARCHAR2(1000)"),
             ("user_id", "VARCHAR2(255)"),
+            ("origin", "VARCHAR2(20)"),
         ],
         MemoryType.SKILLBOX: [
             ("skill_id", "VARCHAR2(255)"),
@@ -3048,6 +3053,18 @@ class OracleProvider(
             for field in _OPTIONAL_FIELDS.get(memory_type, ())
         )
 
+    def _tool_select_list(self, fields: tuple) -> str:
+        """The select list of an agent's tool rows. ``origin`` is read as
+        NULL until the column exists (migration 018), so a schema this
+        process may not alter, such as a read-only console's, still loads
+        its agents."""
+        if not self._memory_type_has_column(MemoryType.TOOLBOX, "origin"):
+            fields = tuple(
+                _Field("NULL", field.emits) if field.col == "origin" else field
+                for field in fields
+            )
+        return _select_list(fields)
+
     def _extended_fields(self, memory_type: MemoryType, fields: tuple) -> tuple:
         """``fields`` plus every column later migrations added to the table
         (chunking, optional and forgetting fields), NULL-projected until the
@@ -3424,6 +3441,7 @@ class OracleProvider(
                 queries=data.get("queries"),
                 import_reference=data.get("import_reference"),
                 user_id=data.get("user_id"),
+                origin=data.get("origin"),
             )
             conn.commit()
 
@@ -3768,6 +3786,7 @@ class OracleProvider(
         queries: Any = None,
         import_reference: Optional[str] = None,
         user_id: Optional[str] = None,
+        origin: Optional[str] = None,
     ) -> None:
         """Insert or update one complete, strict toolbox schema."""
         table_name = self._get_table_name(MemoryType.TOOLBOX)
@@ -3802,6 +3821,11 @@ class OracleProvider(
             "import_reference": import_reference,
             "user_id": user_id,
         }
+        # Where the tool comes from: built_in, custom or mcp. Left out of a
+        # schema that has no such column yet (migration 018).
+        has_origin = self._memory_type_has_column(MemoryType.TOOLBOX, "origin")
+        if has_origin:
+            params["origin"] = str(origin)[:20] if origin else None
         if embedding is not None:
             # Normalize to array.array so it binds to the VECTOR column (a raw list
             # raises ORA-01484 in thin mode); _prepare_vector_value is the shared helper.
@@ -3824,8 +3848,11 @@ class OracleProvider(
                 "user_id = :user_id",
                 "memory_id = :memory_id",
                 "agent_id = :agent_id",
-                f"updated_at = {UTC_NOW_SQL}",
             ]
+            if has_origin:
+                # A caller that does not say keeps what the row has.
+                set_parts.append("origin = COALESCE(:origin, origin)")
+            set_parts.append(f"updated_at = {UTC_NOW_SQL}")
             if embedding is not None:
                 set_parts.append("embedding = :embedding")
             cursor.execute(
@@ -3853,6 +3880,8 @@ class OracleProvider(
                 "memory_id",
                 "agent_id",
             ]
+            if has_origin:
+                cols.append("origin")
             insert_params = dict(params)
             insert_params["id"] = uuid.uuid4().bytes
             if embedding is not None:
@@ -6516,6 +6545,7 @@ class OracleProvider(
                     "import_reference",
                     "memory_id",
                     "agent_id",
+                    "origin",
                     "embedding",
                 },
                 "json_fields": {
@@ -8478,6 +8508,7 @@ class OracleProvider(
                         queries=tool_meta.get("queries"),
                         import_reference=tool_meta.get("import_reference"),
                         user_id=tool_meta.get("user_id"),
+                        origin=tool_meta.get("origin"),
                     )
 
                 # MCP server settings and MCP tool-index rows
@@ -8657,7 +8688,7 @@ class OracleProvider(
                 # Retrieve only tools belonging to this agent
                 cursor.execute(
                     f"""
-                    SELECT {_select_list(_AGENT_TOOL_FIELDS)}
+                    SELECT {self._tool_select_list(_AGENT_TOOL_FIELDS)}
                     FROM {toolbox_table}
                     WHERE agent_id = :agent_id
                       AND {_AGENT_TOOL_TYPE_FILTER}
@@ -8678,7 +8709,7 @@ class OracleProvider(
                     # Otherwise, retrieve all tools (or top_k most recent)
                     cursor.execute(
                         f"""
-                        SELECT {_select_list(_AGENT_TOOL_FIELDS)}
+                        SELECT {self._tool_select_list(_AGENT_TOOL_FIELDS)}
                         FROM {toolbox_table}
                         WHERE {_AGENT_TOOL_TYPE_FILTER}
                           AND name IS NOT NULL
@@ -8729,7 +8760,7 @@ class OracleProvider(
                 num_tool_cols = len(_AGENT_TOOL_FIELDS)
                 cursor.execute(
                     f"""
-                    SELECT {_select_list(_AGENT_TOOL_FIELDS)},
+                    SELECT {self._tool_select_list(_AGENT_TOOL_FIELDS)},
                            VECTOR_DISTANCE(embedding, :query_embedding, COSINE) as distance
                     FROM {self._get_table_name(MemoryType.TOOLBOX)}
                     WHERE embedding IS NOT NULL
@@ -9314,7 +9345,7 @@ class OracleProvider(
             if tool_access == "private":
                 cursor.execute(
                     f"""
-                    SELECT {_select_list(_MEMAGENT_TOOL_FIELDS)}
+                    SELECT {self._tool_select_list(_MEMAGENT_TOOL_FIELDS)}
                     FROM {self._get_table_name(MemoryType.TOOLBOX)}
                     WHERE agent_id = :agent_id
                       AND {_AGENT_TOOL_TYPE_FILTER}

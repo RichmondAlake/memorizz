@@ -90,6 +90,7 @@ class MemAgentBuilder:
         self._learning_control_plane = None
         self._workflow_outcome_evaluator = None
         self._automations_enabled = True
+        self._capability_requests = True
         self._auto_register = True
         self._default_timezone = None
         self._is_favorite = False
@@ -473,6 +474,13 @@ class MemAgentBuilder:
         self._automations_enabled = bool(enabled)
         return self
 
+    def with_capability_requests(self, enabled: bool = True) -> "MemAgentBuilder":
+        """Whether the agent may ask for a capability it lacks (web search,
+        email and so on) through ``request_capability``. Off: no such tool
+        and no note about missing capabilities in the prompt."""
+        self._capability_requests = bool(enabled)
+        return self
+
     def as_ephemeral(self, enabled: bool = True) -> "MemAgentBuilder":
         """Build a run-scoped agent without persisting its tool/config snapshot.
 
@@ -806,6 +814,7 @@ class MemAgentBuilder:
                 delegation=self._delegation_config,
                 semantic_layer=self._semantic_layer,
                 automations_enabled=self._automations_enabled,
+                capability_requests=self._capability_requests,
                 default_timezone=self._default_timezone,
                 self_aware=self._self_aware_enabled,
                 self_aware_config=self._self_aware_config,

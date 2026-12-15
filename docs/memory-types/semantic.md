@@ -32,6 +32,15 @@ kb.attach_to_agent(agent, kb_id)
 kb_id = agent.add_knowledge("handbook.pdf")
 kb_id = agent.add_knowledge("Lunch is at 13:00 in Room 4.", namespace="workshop")
 
+# Say where a document came from and the model can cite it: a title and a URL
+# in the metadata (url, source_url, link or uri; title, source_title or
+# document_title) go into the prompt beside each recalled chunk and into each
+# knowledge_base_lookup match as "title" and "url".
+kb_id = agent.add_knowledge(
+    visa_rules_text,
+    metadata={"title": "Portugal visa rules", "url": "https://example.com/visa"},
+)
+
 # For a user-facing lookup, call the provider with the exact tenant scope.
 hits = provider.retrieve_by_query(
     query="What does premium include?",
@@ -312,6 +321,8 @@ persona = Persona(
     background="10+ years across backend systems and incident response.",
 )
 persona.store_persona(provider)
+# goals and background are kept as written. A role's stock description fills
+# only a field left empty.
 
 # LLM-driven evolution from within a tool or SDK call
 persona.update(

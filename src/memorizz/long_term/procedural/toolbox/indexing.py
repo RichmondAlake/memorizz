@@ -34,6 +34,26 @@ MAX_SEARCH_TEXT = 2000
 LEARNED_HEADING = "Learned from use:"
 
 
+#: Where a tool comes from, kept on its row as ``origin`` so a toolbox table
+#: can be read without the tools MemoRizz adds itself.
+BUILT_IN, CUSTOM, MCP = "built_in", "custom", "mcp"
+
+
+def tool_origin(function: Any = None, metadata: Any = None) -> str:
+    """``built_in`` for a tool MemoRizz registers itself (its code lives in
+    the package), ``mcp`` for one a connected MCP server lists, ``custom``
+    for a function the author gave."""
+    if isinstance(metadata, dict):
+        if metadata.get("source") == MCP or row_type(metadata) == MCP_TOOL:
+            return MCP
+        if function is None and metadata.get("origin") in (BUILT_IN, CUSTOM, MCP):
+            return str(metadata["origin"])
+    module = str(getattr(function, "__module__", "") or "")
+    if module == "memorizz" or module.startswith("memorizz."):
+        return BUILT_IN
+    return CUSTOM
+
+
 def row_type(row: Dict[str, Any]) -> str:
     """The row's tool type, lower-cased (``function`` when unset)."""
     return str(row.get("tool_type") or row.get("type") or "function").strip().lower()

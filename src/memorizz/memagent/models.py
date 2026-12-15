@@ -108,6 +108,7 @@ class MemAgentModel(BaseModel):
     learning_control_plane: bool = False
     learning_control_plane_config: Optional[Dict[str, Any]] = None
     automations_enabled: bool = True
+    capability_requests: bool = True
     default_timezone: Optional[str] = None
     whatsapp_enabled: bool = False
     whatsapp_config: Optional[Dict[str, Any]] = None

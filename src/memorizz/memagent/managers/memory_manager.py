@@ -1556,11 +1556,14 @@ class MemoryManager:
             # Create compression prompt
             memories_text = "\n".join(memory_contents)
             compression_prompt = f"""
-Analyze the following memory units and create a concise summary that captures:
-1. Emotionally significant moments and interactions
-2. Situationally relevant context and patterns
-3. Key achievements, challenges, or learning experiences
-4. Important facts and information learned
+Summarize the following memory units so the conversation can be picked up
+later without them. Keep what is there of:
+- what the user asked for, and what was decided or done about it
+- facts, preferences and constraints the user stated
+- names, numbers, dates and other specifics a later turn may need
+- what is still open or was promised next
+Write plain prose or a short list. Leave out a point the conversation has
+nothing for, add no headings of your own, and state only what was said.
 
 Today is {spoken_date(local_now())}. Write relative dates ("tomorrow", "next
 Thursday") as the calendar dates they meant, counted from the day each was said.

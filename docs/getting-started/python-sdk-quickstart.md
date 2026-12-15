@@ -101,6 +101,11 @@ If you construct an explicit provider, pass the same provider to
 `MemAgent.load(...)`. A saved `agent_id` is discoverable only in the provider
 where it was stored.
 
+`MemAgent(name="...")` with the name of a saved agent does not restore it: the
+constructor builds an agent from its own arguments, so one built without
+`persona=` has no persona, and saving it replaces the stored settings. Use
+`MemAgent.load(...)` to get the saved agent back.
+
 A saved agent keeps its settings, persona (goals and version included) and
 attached knowledge bases, but not your tools' code: Python functions are never
 stored. Pass them back when you load, and their policies return with them:

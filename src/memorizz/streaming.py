@@ -246,6 +246,7 @@ class _Session:
     def __init__(self, agent, stream, mode, identity):
         self.agent, self.stream, self.mode = agent, stream, mode
         self.identity = identity
+        self.connect_controls = False
         self.seq = 0
         self.event_lock = threading.RLock()
         self.sealed = False
@@ -688,6 +689,7 @@ def agent_event_stream(
     delivery_mode=None,
     cancellation=None,
     queue_size=64,
+    connect_controls=False,
     _prepare=None,
     _finalize=None,
     _agent_id=None,
@@ -764,6 +766,8 @@ def agent_event_stream(
 
     def produce(stream):
         session = _Session(agent, stream, mode, identity)
+        # Whether this host draws the control that connects a capability.
+        session.connect_controls = bool(connect_controls)
         current = current_stream.set(session)
         iterator = None
         active_agent = None

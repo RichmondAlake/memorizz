@@ -140,7 +140,9 @@ from .utils.context_dedup import (
     dedupe_and_select,
     filter_skill_covered_workflows,
     is_suppressed,
+    reference_label,
     retrieved_record_entries,
+    source_reference,
 )
 from .utils.importance import ImportanceConfig, ImportanceRater
 from .utils.prompt_budget import estimate_message_tokens, estimate_tokens, fit_prompt
@@ -648,6 +650,7 @@ class MemAgent:
         mcp_servers: Optional[List[Dict[str, Any]]] = None,
         connectors: Optional[List[Union[str, Dict[str, Any]]]] = None,
         automations_enabled: bool = True,
+        capability_requests: bool = True,
         default_timezone: Optional[str] = None,
         self_aware: bool = False,
         self_aware_config: Optional[Dict[str, Any]] = None,
@@ -907,6 +910,9 @@ class MemAgent:
         )
         self.mcp_servers = self.mcp_manager.server_dicts()
         self.automations_enabled = bool(automations_enabled)
+        # request_capability and the prompt's note on what isn't set up:
+        # a host with no way to connect anything turns them off.
+        self.capability_requests = bool(capability_requests)
         # run() and run_stream() raise a failure instead of answering with
         # "I encountered an error: ..." (run(raise_errors=...) per call).
         self.raise_errors = bool(raise_errors)
@@ -2656,8 +2662,14 @@ class MemAgent:
                     if came_from and came_from != str(self._current_memory_id or "")
                     else ""
                 )
+                # The document a knowledge chunk was taken from, so the
+                # model can cite it: without this it has the passage and
+                # says the knowledge base "doesn't store any URL".
+                cited = reference_label(item.get("reference"))
+                reference = f"; source: {cited}" if cited else ""
                 lines.append(
-                    f"• [{source}{stamp}{identifier}{elsewhere}] {item.get('text', '')}"
+                    f"• [{source}{stamp}{identifier}{elsewhere}{reference}] "
+                    f"{item.get('text', '')}"
                 )
                 self._record_memory_chars(source, lines[-1])
             sections.append(
@@ -2817,9 +2829,14 @@ class MemAgent:
                     )
                     for row in gaps
                 )
-                + "\nIt can be connected. Say it isn't connected yet and that "
-                "the user can connect it now; never call it impossible or a hard "
-                "limit, even if earlier conversation said so."
+                + "\nIt can be connected. Say it isn't connected yet"
+                + (
+                    " and that the user can connect it now"
+                    if context.get("capability_connect_controls")
+                    else ""
+                )
+                + "; never call it impossible or a hard limit, even if earlier "
+                "conversation said so."
             )
 
         # The model has no clock of its own: without this it keeps "next
@@ -4068,6 +4085,8 @@ class MemAgent:
         """
         from .. import capability_gaps
 
+        if not getattr(self, "capability_requests", True):
+            return []
         try:
             state = self._capability_state()
             ids = capability_gaps.suggest(query, state)
@@ -4085,6 +4104,8 @@ class MemAgent:
         if not self.tool_manager or self.tool_manager.get_tool_callable(
             "request_capability"
         ):
+            return
+        if not getattr(self, "capability_requests", True):
             return
         from .. import capability_gaps
 
@@ -4127,16 +4148,28 @@ class MemAgent:
             )
             service = capability_gaps.service_title(row["id"])
             label = row["title"].lower() + (f" ({service})" if service else "")
+            # Only a host that draws the connect control (the console, the
+            # CLI) may promise one. In a notebook or another app's chat
+            # there is no button to point at.
+            if getattr(session, "connect_controls", False):
+                how = (
+                    "and that they can connect it now; the app shows the "
+                    "button for it right here, so do not send them to "
+                    "another page."
+                )
+            else:
+                how = (
+                    "and that it can be set up for this agent. Say nothing "
+                    "about where or how to do that."
+                )
             return {
                 "ok": True,
                 "capability": row["id"],
                 "status": row["status"],
                 "message": (
                     f"Tell the user in one short sentence that {label} "
-                    f"{needs} for this agent yet, and that they can connect it now; "
-                    "the app shows the button for it right here, so do not send "
-                    "them to another page. Do not offer workarounds or pretend "
-                    "to have done it."
+                    f"{needs} for this agent yet, {how} Do not offer "
+                    "workarounds or pretend to have done it."
                 ),
             }
 
@@ -4167,8 +4200,8 @@ class MemAgent:
             return result
         try:
             session = session_for(self)
-            if session is None:
-                return
+            if session is None or not getattr(self, "capability_requests", True):
+                return result
             for row in self._capability_state():
                 if row.get("status") == "needs_sign_in" and row.get("via") == str(
                     server_name
@@ -4365,6 +4398,23 @@ class MemAgent:
         self._mcp_server_tools = {}
         self._mcp_tool_targets = {}
         self._mcp_tools_registered = False
+
+    def with_capability_requests(self, enabled: bool = True) -> "MemAgent":
+        """Whether the agent may ask for a capability it lacks.
+
+        On (the default), an agent without web search, email and so on has a
+        ``request_capability`` tool and a note in its prompt listing what is
+        not set up, so it says so instead of improvising. Off, it has
+        neither: for a host that has no way to connect anything.
+        """
+        self.capability_requests = bool(enabled)
+        if not self.tool_manager:
+            return self
+        if self.capability_requests:
+            self._register_capability_tools()
+        elif "request_capability" in (self.tool_manager.list_tools() or []):
+            self.tool_manager.remove_tool("request_capability")
+        return self
 
     def with_mcp_servers(
         self,
@@ -8921,11 +8971,21 @@ class MemAgent:
         )
 
     def run_stream_events(
-        self, query, *, delivery_mode=None, cancellation=None, queue_size=64, **kwargs
+        self,
+        query,
+        *,
+        delivery_mode=None,
+        cancellation=None,
+        queue_size=64,
+        connect_controls=False,
+        **kwargs,
     ):
         """Return a closeable, ordered v1 event stream (no private reasoning).
 
         Accepts ``run()``'s keyword arguments, including ``trace_tags``.
+        ``connect_controls=True`` says this host draws a control to connect
+        a missing capability when ``capability.requested`` arrives; only
+        then does the agent tell the user a button is shown.
         """
         from ..streaming import agent_event_stream
 
@@ -8939,6 +8999,7 @@ class MemAgent:
             delivery_mode=delivery_mode,
             cancellation=cancellation,
             queue_size=queue_size,
+            connect_controls=connect_controls,
             **kwargs,
         )
 
@@ -11214,7 +11275,13 @@ class MemAgent:
             return
         gaps = self._suggest_capabilities(session, query)
         if gaps:
-            context = {**context, "capability_gaps": gaps}
+            context = {
+                **context,
+                "capability_gaps": gaps,
+                "capability_connect_controls": bool(
+                    getattr(session, "connect_controls", False)
+                ),
+            }
         workflow, messages, tools = self._prepare_turn_request(
             system_prompt,
             query,
@@ -13379,6 +13446,8 @@ class MemAgent:
                     "knowledge_base_id": entry_kb_id,
                     "chunk_index": entry.get("chunk_index"),
                     "chunk_count": entry.get("chunk_count"),
+                    # The title and url the chunk was ingested with.
+                    **source_reference(entry),
                 }
                 if rerank_score is not None:
                     match["rerank_score"] = round(rerank_score, 4)

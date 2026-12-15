@@ -33,6 +33,7 @@ pure-Python path is more than fast enough.
 """
 
 import hashlib
+import json
 import logging
 import math
 import os
@@ -557,6 +558,52 @@ def _candidate_origin(row: Any) -> Dict[str, str]:
     return origin
 
 
+#: Where a row says it came from, under the names ingestion metadata uses.
+_REFERENCE_KEYS = {
+    "url": ("url", "source_url", "link", "uri"),
+    "title": ("title", "source_title", "document_title"),
+}
+
+
+def source_reference(row: Any) -> Dict[str, str]:
+    """The document a stored row was taken from: its ``title`` and ``url``,
+    as the caller gave them in ``metadata`` when it was ingested. Empty when
+    the row names neither."""
+    if not isinstance(row, dict):
+        return {}
+    nested = row.get("metadata")
+    if isinstance(nested, str):
+        try:
+            nested = json.loads(nested)
+        except ValueError:
+            nested = None
+    places = [row, nested if isinstance(nested, dict) else {}]
+    reference: Dict[str, str] = {}
+    for name, keys in _REFERENCE_KEYS.items():
+        for place in places:
+            value = next(
+                (
+                    place[key]
+                    for key in keys
+                    if isinstance(place.get(key), str) and place[key].strip()
+                ),
+                None,
+            )
+            if value:
+                reference[name] = " ".join(value.split())[:500]
+                break
+    return reference
+
+
+def reference_label(reference: Any) -> str:
+    """A reference as the model reads it: ``Title, https://…``."""
+    if not isinstance(reference, dict):
+        return ""
+    return ", ".join(
+        str(reference[name]) for name in ("title", "url") if reference.get(name)
+    )
+
+
 def _clip(text: str, limit: Optional[int]) -> str:
     if limit and limit > 0 and len(text) > limit:
         return text[: limit - 1] + "…"
@@ -914,6 +961,7 @@ def dedupe_and_select(
             "id": _candidate_id(row),
             "score": _candidate_score(row),
             "_origin": _candidate_origin(row),
+            "_reference": source_reference(row),
             **_candidate_provenance(row),
         }
 
@@ -1115,6 +1163,8 @@ def dedupe_and_select(
             result["truncated"] = True
         if cand.get("_origin"):
             result["origin"] = dict(cand["_origin"])
+        if cand.get("_reference"):
+            result["reference"] = dict(cand["_reference"])
         if cand.get("_scoring") is not None:
             result["scoring"] = dict(cand["_scoring"])
         if cand.get("last_accessed") is not None:

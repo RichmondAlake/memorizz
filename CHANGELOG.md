@@ -1,5 +1,96 @@
 # Changelog
 
+## 0.17.37 — 2026-12-15
+
+### Changed
+
+- **A role no longer speaks in front of the persona's author.**
+  `Persona(role=RoleType.ASSISTANT, goals="...")` keeps the goals and
+  background as written. The role's stock sentence used to be put in front of
+  both, so every prompt opened with text the author never wrote. A field left
+  empty still takes the role's text. A persona saved earlier keeps the text it
+  was saved with.
+- **An agent used from code no longer points at a button.** When a request
+  needed a capability the agent lacks, the model was told to tell the user to
+  "connect it now with the button shown here", and the prompt said the user
+  could enable it "from the app", also in a script or a notebook with no app
+  and no button. Only a host that draws the control now gets that wording: it
+  passes `connect_controls=True` to `agent_event_stream(...)` or
+  `run_stream_events(...)`, as the console and the terminal chat do. A host
+  of your own that draws the control has to pass it too.
+- **The default summary prompt suits any agent.** It asked every
+  conversation for "emotionally significant moments" and four other headings
+  written for a companion app, so a summary of a flight booking came back
+  under them. It now asks for what was requested and decided, the facts and
+  preferences the user stated, names, numbers and dates, and what is still
+  open, and tells the model to leave out what the conversation has nothing
+  for.
+
+### Added
+
+- **A knowledge chunk carries its source to the model.** A title and a URL in
+  a document's metadata (`url`, `source_url`, `link` or `uri`; `title`,
+  `source_title` or `document_title`) now go into the prompt beside each
+  recalled chunk and into each `knowledge_base_lookup` match as `title` and
+  `url`. They were stored and never shown, so an agent asked for its source
+  had nothing to give.
+- **`capability_requests=False`.** On `MemAgent(...)`, the builder's
+  `with_capability_requests(False)` or the same call on a built agent: no
+  `request_capability` tool, no list of what is not enabled in the prompt, no
+  `capability.requested` or `capability.suggested` events. Saved with the
+  agent.
+- **Tool rows say where the tool comes from.** A saved agent's built-in tools
+  are stored in the toolbox beside yours (17 of them next to 3 of the
+  author's in the course build that reported it), with nothing to tell them
+  apart. Each row now has an `origin`: `custom`, `built_in` or `mcp`. On
+  Oracle it is a column, added to an existing schema at startup or by
+  migration `018_toolbox_origin.sql`. Rows written earlier have no origin
+  until the tool is registered or its agent is saved again. A schema that
+  does not have the column yet, such as one a read-only console opens before
+  any writer has upgraded, reads and writes tools as before, without it.
+
+### Fixed
+
+- **A toolbox given to an agent that already exists is found by meaning.**
+  A tool search for one agent matched the agent's id exactly, which left out
+  the rows no agent owns, where `Toolbox.from_functions(...)` puts a toolbox.
+  An agent built under a name that had been saved before has rows of its own
+  (its built-in tools), so routing and `preview` returned only built-ins
+  until the next `save()`. The search now covers the agent's rows and the
+  unowned ones, closest first. Seen on Oracle; MongoDB matched the same way.
+- **A persona row is no longer added on every build-and-save (Oracle).** A
+  script that builds its persona at each start gives it a new id each time,
+  and the save stored a row per id: three runs, three rows. A persona with
+  the same definition as the agent's stored one now keeps the stored id.
+- **A second agent no longer takes the first agent's persona (Oracle).** Since
+  0.17.36 a persona identical to a stored one adopted that row, and saving
+  the second agent moved the row to it: the first agent then loaded with no
+  persona. A row that belongs to another agent is now left alone and the
+  second agent gets its own.
+- **Both facts of one sentence are stored.** A fact is kept only when its
+  value shares a word with the user's own words. "A hotel room I can cancel
+  for a refund" extracted as "refundable cancellation" shares none exactly,
+  so that fact was dropped in 5 of 8 runs with a real model while the aisle
+  seat from the same sentence was kept. Words of one family (cancel and
+  cancellation, refund and refundable) now count; a value with no word in
+  the quote in any form is still turned away, and numbers must match exactly.
+  10 of 10 runs keep both.
+- **A refine cycle applies the stated facts its dry run showed.** The real
+  cycle asked the background model again and could pick other facts than
+  the dry run had listed. It now uses the dry run's plan when it follows
+  within 30 minutes in the same process and nothing was said in between.
+  Persona learning and tool review still ask again.
+- **The chat shows a turn's activity again on Oracle.** Since 0.17.34 the
+  playground read a turn's trace record as text. Oracle hands it back already
+  parsed, so every record was skipped: a conversation opened in the console
+  showed questions and answers with no "Agent activity" row between them, for
+  turns run from code and for turns run in the chat once the page was loaded
+  again. The Traces page was not affected, and nothing was lost: the records
+  were stored all along and show once the console is upgraded.
+- **An MCP tool that needs a sign-in returns its result outside a stream.**
+  It returned `None` in `agent.run(...)`, so the model saw no error and no
+  reason.
+
 ## 0.17.36 — 2026-12-15
 
 ### Added

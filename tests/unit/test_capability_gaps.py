@@ -111,8 +111,10 @@ def test_agent_asks_for_a_capability_instead_of_improvising(monkeypatch):
         assert "- Web search: Search the web and read pages" in prompt
 
         emitted = []
+        # A host that draws the connect control, as the console and CLI do.
         session = SimpleNamespace(
-            emit=lambda kind, **payload: emitted.append((kind, payload))
+            emit=lambda kind, **payload: emitted.append((kind, payload)),
+            connect_controls=True,
         )
         monkeypatch.setattr(core, "session_for", lambda _agent: session)
         result, _ = agent.tool_manager.execute_tool(

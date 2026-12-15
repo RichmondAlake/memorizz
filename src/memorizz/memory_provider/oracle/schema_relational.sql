@@ -166,6 +166,7 @@ CREATE TABLE toolbox (
     deprecated_arguments CLOB CHECK (deprecated_arguments IS JSON),
     queries CLOB CHECK (queries IS JSON),
     import_reference VARCHAR2(1000),           -- trusted module:qualified_name only
+    origin VARCHAR2(20),                       -- built_in, custom or mcp
     memory_id VARCHAR2(255),
     agent_id VARCHAR2(255),
     user_id VARCHAR2(255),

@@ -79,6 +79,7 @@ _TOOLBOX_COLUMNS = [
     "user_id",
     "memory_id",
     "agent_id",
+    "origin",
 ]
 
 
@@ -195,6 +196,7 @@ def test_store_toolbox_insert_sql_and_binds_pinned():
             "user_id": "alice",
             "memory_id": "memory-1",
             "agent_id": "agent-1",
+            "origin": "custom",
         }
     )
 
@@ -223,6 +225,7 @@ def test_store_toolbox_insert_sql_and_binds_pinned():
         "user_id": "alice",
         "memory_id": "memory-1",
         "agent_id": "agent-1",
+        "origin": "custom",
         "embedding": array.array("f", embedding),
     }
     assert len(cursor.calls) == 2
@@ -247,6 +250,8 @@ def test_store_toolbox_update_sql_and_binds_pinned():
         "deprecated_arguments = :deprecated_arguments, queries = :queries, "
         "import_reference = :import_reference, user_id = :user_id, "
         "memory_id = :memory_id, agent_id = :agent_id, "
+        # A save that does not say where the tool comes from keeps the row's.
+        "origin = COALESCE(:origin, origin), "
         "updated_at = SYS_EXTRACT_UTC(SYSTIMESTAMP) WHERE tool_id = :tool_id",
         {
             "tool_id": "lookup",
@@ -272,6 +277,7 @@ def test_store_toolbox_update_sql_and_binds_pinned():
             "user_id": None,
             "memory_id": None,
             "agent_id": None,
+            "origin": None,
         },
     )
     assert connection.commits == 1
@@ -915,3 +921,31 @@ def test_migrate_table_schemas_scope_index_ddl_pinned():
     )
     provider._migrate_table_schemas(catalog)
     assert cursor.calls == [] and connection.commits == 0
+
+
+@pytest.mark.unit
+def test_a_schema_without_the_origin_column_still_stores_and_reads_tools():
+    """The column is added at startup, but not by a process that may not
+    alter the schema (a read-only console over an older schema)."""
+    from memorizz.enums import MemoryType
+    from memorizz.memory_provider.oracle import provider as oracle
+
+    cursor = _Cursor(routes=[(_TOOLBOX_SELECT, None)])
+    provider, _connection = _provider(cursor)
+    provider._memory_type_has_column = lambda _type, column: column != "origin"
+
+    provider._store_toolbox({"name": "lookup", "origin": "custom"})
+
+    insert_sql, params = cursor.calls[1]
+    assert "origin" not in insert_sql and "origin" not in params
+
+    for fields in (oracle._AGENT_TOOL_FIELDS, oracle._MEMAGENT_TOOL_FIELDS):
+        columns = provider._tool_select_list(fields).split(", ")
+        assert "origin" not in columns and "NULL" in columns
+        # The row keeps its shape: the value is read as None.
+        assert len(columns) == len(fields)
+    optional = provider._optional_fields(MemoryType.TOOLBOX)
+    assert [field.col for field in optional] == ["NULL"]
+
+    provider._memory_type_has_column = lambda *_args: True
+    assert "origin" in provider._tool_select_list(oracle._AGENT_TOOL_FIELDS)

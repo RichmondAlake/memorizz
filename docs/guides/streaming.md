@@ -70,7 +70,17 @@ list of IDs) comes from a keyword check at the start of the turn, independent
 of the model, so small models that never call the tool still surface it. Hosts
 should read the current state from `memorizz.capability_gaps` (or the UI's
 `/api/agents/{id}/capabilities`) when rendering, since it changes as soon as
-something is enabled. An error preserves delivered partial text and adds
+something is enabled. A host that draws a control for connecting the missing
+capability passes `connect_controls=True` to `agent_event_stream(...)` or
+`run_stream_events(...)`, as the console and the terminal chat do: only then
+is the model told the user can connect it now. Anywhere else, `agent.run(...)`
+included, the model says the capability is not set up and names no button or
+app. `MemAgent(capability_requests=False)`, the builder's
+`with_capability_requests(False)` or the same call on a built agent removes
+the `request_capability` tool, the prompt's list of what is not enabled and
+both events; the setting is saved with the agent.
+
+An error preserves delivered partial text and adds
 a safe code in the terminal event, never exception prose in the answer.
 
 `empty_response` means the model produced no public answer, including when it

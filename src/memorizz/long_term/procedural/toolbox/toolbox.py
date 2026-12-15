@@ -12,6 +12,7 @@ from ....llms.llm_provider import LLMProvider
 from ....memory_provider import MemoryProvider
 from ....memory_provider.base import user_scope_matches
 from ....tooling import callable_json_schema, policy_for_callable
+from .indexing import tool_origin
 from .tool_schema import ToolSchemaType
 
 
@@ -50,6 +51,32 @@ obvious keyword. No ids, names, amounts or other specific values.
 
 #: Namespace of the ids :meth:`Toolbox.register_tool` derives for its rows.
 _TOOL_ID_NAMESPACE = uuid.UUID("6d1f0a52-3c1b-5a0e-9d57-2f6f0d0a7c11")
+
+
+def _closest_first(*results: Any) -> List[Dict[str, Any]]:
+    """Rows of several searches for one query as one list, each row once,
+    closest first. Rows without a score keep their place after the scored."""
+    merged: List[Dict[str, Any]] = []
+    seen = set()
+    for rows in results:
+        if isinstance(rows, dict):
+            rows = [rows]
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            key = str(row.get("_id") or row.get("id") or row.get("tool_id") or id(row))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(row)
+
+    def closeness(row: Dict[str, Any]) -> float:
+        score = row.get("score")
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            return float("-inf")
+        return float(score)
+
+    return sorted(merged, key=closeness, reverse=True)
 
 
 class Toolbox:
@@ -246,6 +273,7 @@ class Toolbox:
             "signature": str(inspect.signature(func)),
             "docstring": docstring,
             "tool_type": "function",
+            "origin": tool_origin(func),
             "parameters": input_schema["properties"],
             "required": input_schema.get("required", []),
             "input_schema": input_schema,
@@ -388,6 +416,20 @@ class Toolbox:
                 limit=max(int(limit), 1),
                 **kwargs,
             )
+            if effective_agent_id is not None:
+                # The stores match the agent's id exactly, so a search for
+                # one agent leaves out the tools no agent owns: the ones
+                # Toolbox.from_functions registered. Once the agent had rows
+                # of its own (its built-ins, after a save), a toolbox handed
+                # to it was never found by meaning until the next save.
+                shared = self.memory_provider.retrieve_by_query(
+                    query,
+                    memory_store_type=MemoryType.TOOLBOX,
+                    limit=max(int(limit), 1),
+                    user_id=user_id,
+                    agent_id=None,
+                )
+                rows = _closest_first(rows, shared)
         except TypeError:
             # Compatibility providers may not accept scopes. Deliberately
             # over-fetch, then filter before the final top-k.

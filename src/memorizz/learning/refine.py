@@ -73,6 +73,10 @@ _FACT_KINDS = frozenset({"add_fact", "fact_not_applied", "reinforce_fact"})
 MAX_ITEMS = 40
 
 
+#: How long a dry run's consolidation plan stands in for the real cycle's.
+_PREVIEW_HOLDS_SECONDS = 30 * 60
+
+
 def describe_op(op: Any) -> Tuple[str, str]:
     """A consolidation change as a person reads it: what, and why."""
     details = op.details or {}
@@ -766,12 +770,36 @@ class RefineCycle:
                 state = agent._consolidation_state.get((memory, user)) or {}
                 threads = sorted(state.get("threads") or ())
                 since = state.get("since")
+                # What the plan is made from: the same threads, start and
+                # turn count mean nothing was said since.
+                basis = (tuple(threads), since, state.get("turns"))
+                previews = agent.__dict__.setdefault("_previewed_consolidation", {})
+                previewed = previews.pop((memory, user), None)
                 if state and not run.dry_run:
                     state.update(turns=0, since=time.time(), started=time.time())
                     state["threads"] = set()
-            plan = agent.plan_memory_consolidation(
-                memory, user_id=user, thread_ids=threads or None, since=since
-            )
+            if (
+                not run.dry_run
+                and previewed is not None
+                and previewed["basis"] == basis
+                and time.time() - previewed["made"] < _PREVIEW_HOLDS_SECONDS
+            ):
+                # A dry run just showed this plan. Planning again asks the
+                # model again, and it may pick other facts: the cycle then
+                # did something other than what was previewed.
+                plan = previewed["plan"]
+                agent._keep_consolidation_plan(plan)
+            else:
+                plan = agent.plan_memory_consolidation(
+                    memory, user_id=user, thread_ids=threads or None, since=since
+                )
+            if run.dry_run:
+                with agent._upkeep_lock:
+                    previews[(memory, user)] = {
+                        "basis": basis,
+                        "made": time.time(),
+                        "plan": plan,
+                    }
             for warning in getattr(plan, "warnings", None) or []:
                 entities.notes.append(str(warning)[:200])
             fact_ops = [op for op in plan.ops if op.kind in _FACT_KINDS]

@@ -722,17 +722,19 @@ def _load_thread_trace_bundles(
         logger.debug("Failed to load private trace bundles: %s", exc)
         return []
 
+    from ...observability.normalization import read_payload
+
     rows: List[Dict[str, Any]] = []
     for document in documents:
         if not isinstance(document, dict):
             continue
-        content = _to_text(document.get("content")).strip()
-        try:
-            payload = json.loads(content)
-        except (TypeError, ValueError):
-            continue
+        # Oracle hands the record's content back already parsed; the file
+        # store and MongoDB hand back text. Reading it as text alone dropped
+        # every trace on Oracle, so no turn showed its activity.
+        payload = read_payload(document)
         if not isinstance(payload, dict) or payload.get("type") != "trace_bundle":
             continue
+        content = json.dumps(payload, ensure_ascii=False, default=str)
         payload_memory_id = _to_text(
             document.get("trace_memory_id") or payload.get("memory_id")
         ).strip()
@@ -2367,6 +2369,7 @@ async def agent_playground_stream(request: Request, agent_id: str):
         stream = agent_event_stream(
             None,
             query,
+            connect_controls=True,
             _prepare=prepare,
             _finalize=finalize,
             _agent_id=agent_id,

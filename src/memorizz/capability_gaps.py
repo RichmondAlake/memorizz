@@ -391,7 +391,7 @@ def manifest(state: Iterable[Dict[str, Any]]) -> str:
         + "\nIf a request needs one of these, call request_capability with its "
         "name instead of improvising, pretending, or offering a workaround. Each "
         "can be connected: say it isn't set up yet, never that it is impossible, "
-        "even if earlier conversation said so. The user can enable it from the app."
+        "even if earlier conversation said so."
     )
 
 

@@ -69,6 +69,12 @@ cache writes and applicable long-context multipliers. Rates come from
 and the corresponding model pages, such as
 [GPT-5.6 Terra](https://developers.openai.com/api/docs/models/gpt-5.6-terra).
 
+In a stored trace record, token counts and durations are numbers and
+`cost_usd` is a decimal string such as `"0.00118793"`: the exact amount, which
+a float would round once costs are added up. Read it with
+`Decimal(event["cost_usd"])`. The `usage` of a stream's `run.done` event
+carries the turn's total as a number, for display.
+
 Unknown providers/models/tiers or incomplete token details yield `cost_usd: null`
 and a reason. This includes local models: unconfigured pricing does not mean
 free hardware. OpenAI-compatible custom endpoints are identified as
