@@ -819,13 +819,19 @@ def _parse_trace_bundle_payload(raw_content: Any) -> Optional[List[Dict[str, str
             continue
 
         trace_kind = _to_text(
-            event.get("trace_kind") or event.get("kind") or "trace"
+            event.get("trace_kind")
+            or event.get("kind")
+            or event.get("event_kind")
+            or "trace"
         ).strip()
         title = _to_text(event.get("title") or "Trace").strip()
         event_content = _to_text(
             event.get("content") or event.get("message") or ""
         ).strip()
         trace_id = _to_text(event.get("trace_id")).strip()
+        step = _decision_step(event, trace_kind.lower())
+        if step is not None:
+            title, event_content = step.pop("title"), step.pop("content")
 
         if not title and not event_content:
             continue
@@ -837,6 +843,8 @@ def _parse_trace_bundle_payload(raw_content: Any) -> Optional[List[Dict[str, str
         }
         if trace_id:
             serialized_event["trace_id"] = trace_id
+        if step is not None:
+            serialized_event.update(step)
         for key in ("root_trace_id", "turn_id", "thread_id"):
             value = _to_text(event.get(key)).strip()
             if value:
@@ -847,6 +855,181 @@ def _parse_trace_bundle_payload(raw_content: Any) -> Optional[List[Dict[str, str
         events.append(serialized_event)
 
     return events
+
+
+#: The trace kinds of a decision model's or a memory manager's work.
+_DECISION_KINDS = ("model_decision", "model_load")
+MANAGER_FEATURE = "memory manager"
+
+
+def _decision_step(event: Dict[str, Any], kind: str) -> Optional[Dict[str, Any]]:
+    """A decision-model or memory-manager step, in the words a turn's
+    activity shows: its title, what was answered and how long it took.
+
+    One made during the turn is stored with its fields beside it; one made
+    after the reply (the extraction gate, the memory manager) is stored as a
+    record of its own with them under ``attributes``. Both read the same
+    here. None for any other step."""
+    if kind not in _DECISION_KINDS:
+        return None
+    from ..waterfall_view import duration_label
+
+    fields: Dict[str, Any] = {}
+    try:
+        stored = json.loads(_to_text(event.get("content")) or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    for source in (stored, event, event.get("attributes")):
+        if isinstance(source, dict):
+            fields.update(
+                {
+                    key: value
+                    for key, value in source.items()
+                    if key == "answers" or str(key).startswith("decision_")
+                }
+            )
+    feature = _to_text(fields.get("decision_feature")).strip() or "decision"
+    model = _to_text(fields.get("decision_model")).strip()
+    after_reply = bool(fields.get("decision_background"))
+    load = kind == "model_load"
+    answers = [
+        _to_text(line).strip()
+        for line in (fields.get("decision_answers") or fields.get("answers") or [])
+        if _to_text(line).strip()
+    ]
+    if not answers and fields.get("decision_answer"):
+        answers = [_to_text(fields["decision_answer"]).strip()]
+    details = [
+        _to_text(line).strip()
+        for line in (fields.get("decision_details") or [])
+        if _to_text(line).strip()
+    ]
+    status = _to_text(event.get("status")).strip().lower()
+    try:
+        duration_ms: Optional[float] = float(event.get("duration_ms"))
+    except (TypeError, ValueError):
+        duration_ms = None
+
+    lines: List[str] = []
+    if load:
+        title = f"Model load · {model.split(' · ')[-1] or 'model'}"
+        lines.append(f"First use in this process, for {feature}")
+    else:
+        title = (
+            "Memory manager" if feature == MANAGER_FEATURE else f"Decision · {feature}"
+        )
+        if model:
+            lines.append(model)
+        # A memory manager's operations, one to a line; any other model's
+        # answer as it gave it.
+        lines.extend(details or answers)
+    took = " · ".join(
+        part
+        for part in (
+            duration_label(duration_ms) if duration_ms is not None else "",
+            "after the reply" if after_reply else "",
+        )
+        if part
+    )
+    if took:
+        lines.append(took)
+    step: Dict[str, Any] = {
+        "title": title,
+        "content": "\n".join(lines),
+        "decision": {
+            "feature": feature,
+            "answer": " · ".join(answers) if len(answers) == 1 else "",
+            "after_reply": after_reply,
+            "load": load,
+        },
+    }
+    for key in ("event_id", "span_id"):
+        value = _to_text(event.get(key)).strip()
+        if value:
+            step[key] = value
+    if status == "error":
+        step["outcome"] = "error"
+    return step
+
+
+def _is_late_step(message: Dict[str, Any]) -> bool:
+    events = message.get("trace_events") or []
+    return (
+        message.get("message_type") == "trace_bundle"
+        and len(events) == 1
+        and bool(events[0].get("decision"))
+    )
+
+
+def _fold_late_steps(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """One activity block a turn. What a turn does after its reply (the
+    extraction gate, the memory manager and the model either had to load) is
+    stored a step to a record; here those steps go at the end of the turn's
+    own activity, a model's load before the decision that waited for it."""
+    home: Dict[str, Dict[str, Any]] = {}
+    for message in messages:
+        if message.get("message_type") != "trace_bundle" or _is_late_step(message):
+            continue
+        for event in message.get("trace_events") or []:
+            if event.get("root_trace_id"):
+                home.setdefault(event["root_trace_id"], message)
+                break
+    kept: List[Dict[str, Any]] = []
+    grown: Dict[int, Dict[str, Any]] = {}
+    for message in messages:
+        if _is_late_step(message):
+            step = message["trace_events"][0]
+            root = step.get("root_trace_id") or ""
+            target = home.get(root)
+            if target is None and root:
+                # The turn's own activity is not on this page: its late
+                # steps still make one block.
+                home[root] = message
+                message["trace_events"] = [step]
+            elif target is not None:
+                target["trace_events"].append(step)
+                grown[id(target)] = target
+                continue
+        kept.append(message)
+    for target in grown.values():
+        events = target["trace_events"]
+        for load in [e for e in events if (e.get("decision") or {}).get("load")]:
+            feature = load["decision"]["feature"]
+            at = events.index(load)
+            first = next(
+                (
+                    index
+                    for index, other in enumerate(events)
+                    if other is not load
+                    and (other.get("decision") or {}).get("feature") == feature
+                    and not other["decision"]["load"]
+                    and other["decision"]["after_reply"]
+                    == load["decision"]["after_reply"]
+                ),
+                None,
+            )
+            if first is not None and first < at:
+                events.insert(first, events.pop(at))
+        target["content"] = f"Trace events ({len(events)})"
+    return kept
+
+
+def _turn_decision_steps(
+    agent_id: str, memory_id: str, root_trace_id: str
+) -> List[Dict[str, Any]]:
+    """The decision-model and memory-manager steps of one turn, in order."""
+    bundles = [
+        _serialize_thread_message(row)
+        for row in _load_thread_trace_bundles(
+            agent_id=agent_id, memory_id=memory_id, limit=60
+        )
+    ]
+    steps: List[Dict[str, Any]] = []
+    for message in _fold_late_steps(bundles):
+        for event in message.get("trace_events") or []:
+            if event.get("decision") and event.get("root_trace_id") == root_trace_id:
+                steps.append(event)
+    return steps
 
 
 def _agent_context_window(agent: Any) -> int:
@@ -1657,6 +1840,10 @@ def agent_playground(
         if _to_text(path).strip()
     )
 
+    from .agents_crud import agent_memory_models
+
+    memory_model_facts = agent_memory_models(agent)
+
     harness_delegates = _harness_delegates(agent)
     harness_roots: List[str] = []
     if harness_delegates:
@@ -1718,6 +1905,7 @@ def agent_playground(
             "skill_paths": skill_paths,
             "mcp_servers": mcp_servers,
             "sign_ins_needed": _sign_ins_needed(agent_id, agent, mcp_servers),
+            "memory_model_facts": memory_model_facts,
             "self_aware": self_aware_enabled,
             "self_aware_label": self_aware_label,
             "self_aware_root_paths": self_aware_root_paths_text,
@@ -2057,9 +2245,15 @@ async def agent_playground_stream(request: Request, agent_id: str):
                 runtime_tools = set(agent_instance.tool_manager.list_tools())
             except Exception:
                 runtime_tools = set()
-            if (
-                "entity_memory_lookup" not in runtime_tools
-                or "entity_memory_upsert" not in runtime_tools
+            # An agent that only reads entity memory, or whose memory manager
+            # is the one writer, holds no upsert tool: that is not a fault.
+            managed = getattr(agent_instance, "_turns_are_managed", None)
+            policy = getattr(agent_instance, "entity_policy", None)
+            writes = bool(getattr(policy, "writes", True)) and not (
+                callable(managed) and managed()
+            )
+            if "entity_memory_lookup" not in runtime_tools or (
+                writes and "entity_memory_upsert" not in runtime_tools
             ):
                 entity_memory_warning = (
                     "Entity memory is enabled in config, but runtime entity-memory "
@@ -2656,6 +2850,39 @@ def _thread_order_key(row: Dict[str, Any]) -> float:
     return _coerce_timestamp(value) or 0.0
 
 
+@router.get("/agents/{agent_id}/playground/turn-steps")
+def agent_playground_turn_steps(
+    agent_id: str, memory_id: str = "", root_trace_id: str = ""
+):
+    """The decision-model and memory-manager steps of one turn.
+
+    The extraction gate and the memory manager work once the reply is out,
+    so the page asks again after a turn: ``pending`` says whether that work
+    is still queued or running in this process."""
+    if not _state["provider"]:
+        raise HTTPException(status_code=400, detail="Not connected")
+    agent = _state["provider"].retrieve_memagent(agent_id)
+    if not agent:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    memory_id = _to_text(memory_id).strip()
+    root_trace_id = _to_text(root_trace_id).strip()
+    if not memory_id or memory_id not in (getattr(agent, "memory_ids", None) or []):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    from ...memagent.core import memory_writes_pending
+
+    # Asked before the steps are read: once it says no, every step is stored.
+    pending = memory_writes_pending(_state["provider"], agent_id, memory_id)
+    steps = (
+        _turn_decision_steps(agent_id, memory_id, root_trace_id)
+        if root_trace_id
+        else []
+    )
+    return JSONResponse(
+        {"steps": steps, "pending": pending},
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
 @router.get("/agents/{agent_id}/playground/thread")
 def agent_playground_thread(
     agent_id: str, memory_id: str = "", limit: int = THREAD_PAGE_SIZE
@@ -2707,7 +2934,7 @@ def agent_playground_thread(
             len(messages),
         )
 
-    serialized = [_serialize_thread_message(msg) for msg in messages]
+    serialized = _fold_late_steps([_serialize_thread_message(msg) for msg in messages])
     _mark_harness_turns(serialized, agent_id, requested_memory_id)
     thread_memory = _load_thread_memories(agent_id, requested_memory_id)
     toolbox_memory = thread_memory["toolbox"]

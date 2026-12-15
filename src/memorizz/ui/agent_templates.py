@@ -54,6 +54,8 @@ TEXT_FIELDS = (
     "reranker",
     "memory_routing",
     "decision_model",
+    "memory_manager",
+    "memory_manager_folder",
     "persona_name",
     "persona_role",
     "persona_goals",

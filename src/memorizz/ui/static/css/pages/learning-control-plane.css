@@ -749,3 +749,19 @@
         gap: 4px;
     }
 }
+
+/* -- memory manager: questions and calls -------------------------------------- */
+.lcp-manager-questions { display: grid; gap: 0.75rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.lcp-manager-questions li { display: grid; gap: 0.5rem; padding: 0.8rem 0.9rem; border: 1px solid var(--border-color); border-radius: 8px; }
+.lcp-manager-q { margin: 0; }
+.lcp-manager-facts { display: grid; gap: 0.25rem; margin: 0; font-size: 0.88rem; }
+.lcp-manager-facts div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 0.5rem; }
+.lcp-manager-facts dt { color: var(--text-muted); }
+.lcp-manager-facts dd { margin: 0; overflow-wrap: anywhere; }
+.lcp-manager-answer { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; margin: 0; }
+.lcp-manager-answer label { display: grid; flex: 1 1 18rem; gap: 0.2rem; color: var(--text-secondary); font-size: 0.8rem; }
+.lcp-manager-op { margin: 0.1rem 0; overflow-wrap: anywhere; }
+.lcp-manager-op.is-skipped { color: var(--text-muted); }
+@media (max-width: 640px) {
+  .lcp-manager-facts div { grid-template-columns: 1fr; gap: 0; }
+}

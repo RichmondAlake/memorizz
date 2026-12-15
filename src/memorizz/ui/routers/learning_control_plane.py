@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ...learning import LearningControlPlane
@@ -58,6 +59,79 @@ def _saved_agent(agent_id: str) -> Any:
         return None
 
 
+def _manager_config(record: Any, path: str) -> Any:
+    """The memory manager a saved agent uses for ``"turns"`` or
+    ``"consolidation"`` (a MemoryManagerConfig), or None."""
+    from ...memory_manager import resolve
+
+    feature = "memory_routing" if path == "turns" else "memory_consolidation"
+    setting = (_agent_field(record, feature) or {}).get("manager")
+    try:
+        return resolve(setting, resolve(_agent_field(record, "memory_manager") or None))
+    except (TypeError, ValueError):
+        return None
+
+
+def _record_manager(record: Any, path: str) -> Any:
+    """That manager, ready to answer; None when the agent has none or it
+    cannot run here (the background model then does the work)."""
+    from ...memory_manager import manager_for
+
+    config = _manager_config(record, path)
+    if config is None:
+        return None
+    try:
+        manager = manager_for(config, _state["provider"])
+        return None if manager.problem else manager
+    except Exception as exc:
+        logger.warning("The memory manager is not available: %s", exc)
+        return None
+
+
+def _manager_panel(agent_id: str, record: Any) -> Dict[str, Any]:
+    """The Memory manager panel: which model, its open questions and its
+    latest calls."""
+    from ...memory_manager import ManagerLog, manager_for
+
+    turns = _manager_config(record, "turns")
+    upkeep = _manager_config(record, "consolidation")
+    log = ManagerLog(_state["provider"])
+    questions = log.questions(agent_id)
+    calls = log.calls(agent_id, limit=6)
+    config = turns or upkeep
+    if config is None and not questions and not calls:
+        return {}
+    problem = None
+    label = None
+    if config is not None:
+        label = config.label
+        try:
+            # Resolving finds the folder; the model itself is not loaded.
+            manager = manager_for(config, _state["provider"])
+            label, problem = manager.label, manager.problem
+        except Exception as exc:
+            problem = str(exc)
+    return {
+        "label": label,
+        "problem": problem,
+        "turns": turns is not None,
+        "consolidation": upkeep is not None,
+        "questions": questions,
+        "calls": [
+            {
+                "call_id": call.get("call_id"),
+                "task": call.get("task"),
+                "created_at": call.get("created_at"),
+                "said": call.get("user") or "",
+                "valid": bool(call.get("valid")),
+                "corrected": bool(call.get("correction")),
+                "operations": call.get("operations") or [],
+            }
+            for call in calls
+        ],
+    }
+
+
 def _consolidator(agent_id: str, *, with_model: bool = True) -> Any:
     """A consolidator for a saved agent, on its background (else chat) model."""
     from ...learning.consolidation import (
@@ -86,6 +160,9 @@ def _consolidator(agent_id: str, *, with_model: bool = True) -> Any:
         config=config,
         knowledge_base_ids=_agent_field(record, "knowledge_base_ids") or (),
         decision_model=_agent_field(record, "decision_model") or None,
+        manager=_record_manager(record, "consolidation") if with_model else None,
+        entity_policy=_agent_field(record, "entity_policy") or None,
+        manager_reads_turns=_manager_config(record, "turns") is not None,
     )
 
 
@@ -370,10 +447,19 @@ def learning_control_plane_page(
     refine: Dict[str, Any] = {}
     if selected:
         refine = _refine_panel(selected, consolidation.get("schedule"))
+    manager_panel: Dict[str, Any] = {}
+    if selected:
+        try:
+            manager_panel = _manager_panel(
+                selected, selected_agent or _saved_agent(selected)
+            )
+        except Exception as exc:
+            logger.debug("Memory manager panel data failed: %s", exc)
     return templates.TemplateResponse(
         "learning_control_plane.html",
         {
             "refine": refine,
+            "manager": manager_panel,
             "suppressed": suppressed,
             "consolidation": consolidation,
             "persona_learning": persona_learning,
@@ -859,6 +945,55 @@ async def restore_consolidation(
     return _redirect(
         agent_id, memory_id=memory_id, user_id=user_id, thread_id=thread_id
     )
+
+
+@router.post("/learning-control-plane/manager-answer")
+async def answer_manager_question(
+    agent_id: str = Form(...),
+    question_id: str = Form(...),
+    answer: str = Form(...),
+    content: Optional[str] = Form(None),
+    approved_by: Optional[str] = Form(None),
+    memory_id: Optional[str] = Form(None),
+    user_id: Optional[str] = Form(None),
+    thread_id: Optional[str] = Form(None),
+):
+    """Answer a question the memory manager asked: replace the memory it
+    was about with the given text, or keep the memory as it is."""
+    if ui_read_only():
+        raise HTTPException(status_code=403, detail="This console is read-only")
+
+    def work() -> Dict[str, Any]:
+        from ...memagent import MemAgent
+
+        agent = MemAgent.load(agent_id, memory_provider=_state["provider"])
+        text = (content or "").strip() if answer == "replace" else ""
+        if answer == "replace" and not text:
+            raise ValueError("Write what the memory should say, or keep it as it is")
+        return agent.answer_memory_question(
+            question_id, text or None, by=(approved_by or "").strip() or "console"
+        )
+
+    try:
+        closed = await asyncio.to_thread(work)
+        _last_actions[agent_id] = {
+            "kind": "manager-answered",
+            "message": (
+                "Memory replaced; the old value is in its history"
+                if closed.get("status") == "answered"
+                else "Kept the memory as it was"
+            ),
+            "at": datetime.now().isoformat(timespec="seconds"),
+        }
+        from ..inbox import clear_cache
+
+        clear_cache()
+    except Exception as exc:
+        _last_actions[agent_id] = {"kind": "error", "message": str(exc)}
+    response = _redirect(
+        agent_id, memory_id=memory_id, user_id=user_id, thread_id=thread_id
+    )
+    return response
 
 
 __all__ = ["router"]

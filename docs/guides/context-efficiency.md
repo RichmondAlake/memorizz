@@ -613,3 +613,12 @@ when needed). The panel estimates the next request the way the agent builds
 it: trace records shown in the thread and summarized messages are not
 counted, and after each turn it shows the measured size of the last request.
 **Compact context** summarizes the older messages now, with the same rules.
+
+The **Context** tab shows what that request is made of. One bar splits it
+into system prompt, tools, memory and conversation history, and each part
+below it carries the bar's colour and its tokens. The arrows at the top step
+back through the turns of the conversation, to the request each one sent to
+the model. Drag the divider between the chat and the inspector to give the
+tab more room: tools then sit two across and the history takes its own
+column. On the **Traces** tab, picking a turn also scrolls the chat to that
+turn's question and answer.

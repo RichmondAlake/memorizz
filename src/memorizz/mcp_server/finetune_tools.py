@@ -258,6 +258,7 @@ class FineTuneTools:
         context: str = "",
         topic: str = "",
         from_memory: bool = False,
+        scenarios: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         self.runtime._require_scope(identity, EXECUTE_SCOPE)
         self.runtime._require_scope(identity, WRITE_SCOPE)
@@ -285,6 +286,7 @@ class FineTuneTools:
             context=context,
             topic=topic,
             from_memory=from_memory,
+            **({"scenarios": list(scenarios)} if scenarios else {}),
         )
         return {"ok": True, "report": report}
 

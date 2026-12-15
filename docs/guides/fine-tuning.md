@@ -1,6 +1,6 @@
 # Fine-Tuning Decision Models, Embeddings and Rerankers
 
-MemoRizz can train three kinds of small model on your own memory, and use
+MemoRizz can train four kinds of small model on your own memory, and use
 them back in the memory layer:
 
 | Model | What it does in MemoRizz | Trained on |
@@ -8,6 +8,7 @@ them back in the memory layer:
 | **Decision model** (System One) | Answers a typed question about a piece of state with a calibrated probability per option: which memory store an item belongs in, whether a candidate memory is relevant | an embedding model (EmbeddingGemma 2, Qwen3-Embedding) or a small LM (Qwen3-0.6B, Liquid LFM3 1.7B) |
 | **Embedding model** | Puts each query near the memory that answers it | EmbeddingGemma 2, Qwen3-Embedding |
 | **Reranker** | Scores (query, memory) pairs so the best evidence ranks first | cross-encoders (MiniLM, GTE ModernBERT, BGE v2 m3) |
+| **Memory manager** | Reads a turn beside the stored memories and writes the memory operations to carry out. See [Memory Manager](memory-manager.md) for its dataset, scores and the gate a new version passes | Liquid LFM3 1.7B (LoRA), Qwen3-0.6B |
 
 Every dataset lives in the memory provider MemoRizz is connected to
 (filesystem, MongoDB or Oracle AI Database), next to the memories it came
@@ -464,9 +465,14 @@ memorizz finetune runs | status RUN --follow | cancel RUN
 memorizz finetune decide RUN "state" | rank RUN --query Q --passage P ...
 memorizz finetune models                    # is each fine-tuned model better? what is in use?
 memorizz finetune compare RUN               # score it, its base and the model in use on its test examples
-memorizz finetune swap memory_routing|embedding|reranking RUN
-memorizz finetune swap-back memory_routing|embedding|reranking
+memorizz finetune swap memory_routing|embedding|reranking|memory_manager RUN
+memorizz finetune swap-back memory_routing|embedding|reranking|memory_manager
 memorizz finetune route "text"
+memorizz finetune create manager memory_manager      # a memory manager dataset
+memorizz finetune generate DATASET --count 1700 [--scenario NAME] [--rewrite]
+memorizz finetune manage "what the user said" [--run RUN | --model DIR] [--memory "semantic: ..."]
+memorizz finetune calls [--only skipped] [--import-into DATASET]
+memorizz finetune gate RUN
 ```
 
 MCP tools: `memorizz_list_finetune_datasets`, `memorizz_get_finetune_dataset`,
@@ -490,6 +496,13 @@ report in plain words, where the model goes wrong, with a button to generate
 more examples for those options, and every version scored on the same
 sets). The question and options and each base model's input format are
 under **Advanced**. A test set shows **Data** and **Scores** only.
+
+A memory manager dataset has the same three steps with its own views: on
+**Data**, scenarios to write examples for, an optional teacher rewrite, a
+form to add one by hand and the calls your agents' managers made, to label
+and add; on **Train**, the LoRA and memory settings; on **Results**, the
+five scores before and after, a bar per scenario, the gate, and a form that
+asks the model for one turn's operations without writing anything.
 
 ## What to keep in mind
 

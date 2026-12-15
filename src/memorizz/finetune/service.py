@@ -79,6 +79,7 @@ USES = {
     "relevance": "decision",
     "embedding": "embedding",
     "reranker": "reranker",
+    "memory_manager": "manager",
 }
 # Fields that hold a memory's text, per store, in the order to try.
 _TEXT_FIELDS = (
@@ -315,6 +316,8 @@ class FineTuning:
 
     @staticmethod
     def _primary_metric(kind: str, task: str) -> str:
+        if kind == "manager":
+            return "ops_exact"
         return "accuracy" if kind == "decision" and task != "relevance" else "ndcg@10"
 
     def owner_of(self, dataset_id: str) -> str:
@@ -339,7 +342,12 @@ class FineTuning:
     def _label_counts(
         self, dataset: Dataset, examples: List[Example]
     ) -> Dict[str, Dict[str, int]]:
-        """Examples per label and status (decision datasets)."""
+        """Examples per label and status (decision datasets), or per
+        scenario (memory manager datasets)."""
+        if dataset.kind == "manager":
+            from . import manager
+
+            return manager.label_counts(examples)
         if dataset.kind != "decision":
             return {}
         qid, question = only_question(dataset.spec)
@@ -427,6 +435,16 @@ class FineTuning:
             raise FineTuningError(f"split must be one of {', '.join(SPLITS)}")
         if example.status not in {s.value for s in ExampleStatus}:
             raise FineTuningError("status must be pending, accepted or rejected")
+        if dataset.kind == "manager":
+            from . import manager
+
+            try:
+                manager.validate(example.input, example.label)
+            except ValueError as exc:
+                raise FineTuningError(str(exc)) from None
+            if not example.case_type:
+                example.case_type = "by hand"
+            return
         if dataset.kind == "decision":
             qid, question = only_question(dataset.spec)
             if "state" not in example.input:
@@ -477,7 +495,12 @@ class FineTuning:
         example = self.store.get_example(example_id)
         if example is None:
             raise FineTuningError(f"No example {example_id}")
-        qid, question = only_question(self._dataset(example.dataset_id).spec)
+        dataset = self._dataset(example.dataset_id)
+        if dataset.kind != "decision":
+            raise FineTuningError(
+                "Only a decision example is relabelled with an option"
+            )
+        qid, question = only_question(dataset.spec)
         return self.update_example(example_id, label={qid: answer_for(question, key)})
 
     def review(self, example_ids: Iterable[str], status: str) -> int:
@@ -565,8 +588,16 @@ class FineTuning:
         verifier: Optional[Dict[str, Any]] = None,
         progress: Progress = None,
         teacher_model: Any = None,
+        scenarios: Optional[List[str]] = None,
+        rewrite: bool = False,
+        seed: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Write synthetic examples (left pending for review).
+
+        Memory manager datasets: code writes the examples from ``scenarios``
+        (default: all), so no teacher is needed and they are accepted as
+        written; with ``rewrite`` a teacher rewords the messages and, with
+        ``verify``, answers them cold to drop any whose meaning changed.
 
         Decision tasks: the teacher writes states for a balanced plan of
         labels and a blind call checks each one. Retrieval tasks (and the
@@ -574,6 +605,18 @@ class FineTuning:
         passages, from your stored memories (``from_memory``) or written on
         ``topic``."""
         dataset = self._dataset(dataset_id)
+        if dataset.kind == "manager":
+            return self._generate_manager(
+                dataset,
+                count=max(1, min(int(count), 5000)),
+                scenarios=scenarios or labels,
+                rewrite=rewrite,
+                verify=verify,
+                seed=seed,
+                teacher=teacher,
+                teacher_model=teacher_model,
+                progress=progress,
+            )
         count = max(1, min(int(count), 2000))
         coach = Teacher(teacher or default_teacher(), model=teacher_model)
         try:
@@ -642,6 +685,51 @@ class FineTuning:
         report["teacher"] = coach.label
         return report
 
+    def _generate_manager(
+        self,
+        dataset: Dataset,
+        *,
+        count: int,
+        scenarios: Optional[List[str]],
+        rewrite: bool,
+        verify: bool,
+        seed: Optional[int],
+        teacher: Optional[Dict[str, Any]],
+        teacher_model: Any,
+        progress: Progress,
+    ) -> Dict[str, Any]:
+        from . import manager
+
+        existing = self.store.examples(dataset.dataset_id)
+        coach = (
+            Teacher(teacher or default_teacher(), model=teacher_model)
+            if rewrite or teacher_model is not None
+            else None
+        )
+        try:
+            examples, report = manager.build(
+                dataset.dataset_id,
+                count=count,
+                # A second batch must not repeat the first.
+                seed=3407 + len(existing) if seed is None else int(seed),
+                only=list(scenarios) if scenarios else None,
+                teacher=coach,
+                verify=verify,
+                existing=[self._example_text(e) for e in existing],
+                progress=progress,
+            )
+        except ValueError as exc:
+            raise FineTuningError(str(exc)) from None
+        if coach is not None:
+            coach.release()
+            report["teacher"] = coach.label
+            report["usage"] = coach.usage()
+            for example in examples:
+                example.teacher = coach.label
+        self.store.add_examples(examples)
+        report["added"] = len(examples)
+        return report
+
     def _examples_from_triples(
         self,
         dataset: Dataset,
@@ -692,6 +780,10 @@ class FineTuning:
 
     @staticmethod
     def _example_text(example: Example) -> str:
+        if "memories" in example.input or "task" in example.input:
+            from . import manager
+
+            return manager.text_of(example.input)
         if "state" in example.input:
             state = example.input["state"]
             return (
@@ -759,6 +851,11 @@ class FineTuning:
         """Your stored memories as routing examples, each labelled with the
         store it lives in (left pending for review)."""
         dataset = self._dataset(dataset_id)
+        if dataset.kind == "manager":
+            raise FineTuningError(
+                "A memory manager learns from turns, not stored memories: add "
+                "the calls you corrected with import_manager_calls"
+            )
         if dataset.kind != "decision" or dataset.task == "relevance":
             raise FineTuningError(
                 "Import labels memories by their store; use generate(from_memory=True) for retrieval data"
@@ -962,7 +1059,12 @@ class FineTuning:
                 or len(data["train"]) < MIN_TRAIN
             ):
                 copies = [Example(**{**e.to_dict()}) for e in accepted]
-                stratified_splits(copies, lambda e: json.dumps(e.label, sort_keys=True))
+                stratified_splits(
+                    copies,
+                    (lambda e: e.case_type)
+                    if dataset.kind == "manager"
+                    else (lambda e: json.dumps(e.label, sort_keys=True)),
+                )
                 data = {
                     split: [e.to_dict() for e in copies if e.split == split]
                     for split in SPLITS
@@ -1056,6 +1158,10 @@ class FineTuning:
         problem = load_problem(base.model_id)
         if problem:
             raise FineTuningError(problem)
+        if dataset.kind == "manager":
+            if backend not in ("auto", "local"):
+                raise FineTuningError("A memory manager trains with the local backend")
+            backend = "local"
         if backend == "auto":
             backend = (
                 "unsloth"
@@ -1225,6 +1331,8 @@ class FineTuning:
         reranking, whatever the model type) or, for a custom decision, its
         own question, so unrelated questions are numbered apart."""
         kind, task = dataset.kind, dataset.task
+        if kind == "manager":
+            return {"key": "memory_manager", "title": "Memory manager"}
         if kind == "decision" and task == "memory_routing":
             return {"key": "memory_routing", "title": "Memory routing"}
         if kind == "embedding":
@@ -1476,7 +1584,11 @@ class FineTuning:
             except FineTuningError:
                 qid = None
 
+        managed = run.kind == "manager"
+
         def label_of(row: Dict[str, Any]) -> str:
+            if managed:
+                return str(row.get("case_type") or "other")
             answer = (row.get("label") or {}).get(qid) if qid else None
             if isinstance(answer, dict):
                 return str(
@@ -1486,6 +1598,14 @@ class FineTuning:
 
         def text_of(row: Dict[str, Any]) -> Dict[str, Any]:
             data = row.get("input") or {}
+            if managed:
+                return {
+                    "task": data.get("task") or "turn",
+                    "today": data.get("today"),
+                    "user": data.get("user") or "",
+                    "memories": data.get("memories") or [],
+                    "operations": (row.get("label") or {}).get("operations") or [],
+                }
             if "state" in data:
                 state = data["state"]
                 return {
@@ -1506,7 +1626,7 @@ class FineTuning:
             if row.get("replay"):
                 key = names.get(row["replay"], row["replay"])
                 summary["replayed"][key] = summary["replayed"].get(key, 0) + 1
-            if qid:
+            if qid or managed:
                 per = summary["labels"].setdefault(label_of(row), {})
                 per[split_name] = per.get(split_name, 0) + 1
         chosen = [
@@ -1675,6 +1795,15 @@ class FineTuning:
         from .tasks import gold_key
 
         dataset = self._dataset(dataset_id)
+        if dataset.kind == "manager":
+            return self._evaluate_manager(
+                dataset,
+                run_id=run_id,
+                base_model=base_model,
+                split=split,
+                record=record,
+                max_length=max_length,
+            )
         if dataset.kind != "decision":
             return self._evaluate_ranking(
                 dataset,
@@ -1785,6 +1914,84 @@ class FineTuning:
             "seconds": round(_time.monotonic() - started, 1),
             "created_at": utcnow(),
             **extra,
+        }
+        if record:
+            self.store.save_eval(result)
+        return result
+
+    def _evaluate_manager(
+        self,
+        dataset: Dataset,
+        *,
+        run_id: Optional[str],
+        base_model: Optional[str],
+        split: str,
+        record: bool,
+        max_length: Optional[int],
+        progress: Progress = None,
+    ) -> Dict[str, Any]:
+        """Score a memory manager (a run, or an untrained base model) on a
+        dataset's held-out examples by having it answer each one."""
+        import time as _time
+
+        from . import manager
+        from .models import new_id
+
+        wanted = {
+            "test": {"test"},
+            "validation": {"validation"},
+            "held_out": {"test", "validation"},
+            "all": set(SPLITS),
+        }.get(split)
+        if wanted is None:
+            raise FineTuningError("split must be test, validation, held_out or all")
+        rows = [
+            e.to_dict()
+            for e in self.store.examples(
+                dataset.dataset_id, status=ExampleStatus.ACCEPTED.value
+            )
+            if e.split in wanted
+        ]
+        if not rows:
+            raise FineTuningError(f"No accepted {split} examples to evaluate on")
+        if run_id:
+            run = self.store.get_run(run_id)
+            if run is None or run.kind != "manager":
+                raise FineTuningError(f"Run {run_id} is not a memory manager")
+            target = self.model_dir(run_id)
+            model = {
+                "type": "run",
+                "run_id": run_id,
+                "label": f"{run.base_model.split('/')[-1]} · {run_id}",
+                "parent_run_id": run.parent_run_id,
+            }
+        else:
+            base = resolve_base(
+                base_model or default_base("manager").model_id, "manager"
+            )
+            problem = load_problem(base.model_id)
+            if problem:
+                raise FineTuningError(problem)
+            target = base.model_id
+            model = {
+                "type": "base",
+                "base_model": base.model_id,
+                "label": f"{base.label}, untrained",
+            }
+        started = _time.monotonic()
+        metrics = manager.score_model(
+            target, rows, max_length=int(max_length or 2048), progress=progress
+        )
+        result = {
+            "eval_id": "fteval-" + new_id(),
+            "dataset_id": dataset.dataset_id,
+            "dataset_name": dataset.name,
+            "split": split,
+            "count": len(rows),
+            "model": model,
+            "metrics": metrics,
+            "seconds": round(_time.monotonic() - started, 1),
+            "created_at": utcnow(),
         }
         if record:
             self.store.save_eval(result)
@@ -1986,6 +2193,11 @@ class FineTuning:
         relevance): ``route`` and the MCP decide tool read it. Embedding
         models and rerankers are put to work with ``swap``, which also
         re-embeds the stored memories or sets the reranker."""
+        if use == "memory_manager":
+            raise FineTuningError(
+                "Put a memory manager to work with swap (memorizz finetune swap "
+                "memory_manager <run_id>): it checks the scores first"
+            )
         if use in ("embedding", "reranker"):
             card = "embedding" if use == "embedding" else "reranking"
             raise FineTuningError(
@@ -2018,16 +2230,19 @@ class FineTuning:
         "memory_routing": ("memory_routing",),
         "embedding": ("embedding",),
         "reranking": ("reranker", "relevance"),
+        "memory_manager": ("memory_manager",),
     }
     CARD_TITLES = {
         "memory_routing": "Memory routing",
         "embedding": "Memory embeddings",
         "reranking": "Memory reranking",
+        "memory_manager": "Memory manager",
     }
     CARD_NOTES = {
         "memory_routing": 'Decides which store a new memory belongs in when a write asks for memory_type "auto".',
         "embedding": "Embeds every memory and query; swapping re-embeds the stored memories.",
         "reranking": "Rescores the memories vector search found, so the best evidence comes first.",
+        "memory_manager": 'Writes an agent\'s memory operations after each turn and in consolidation, for agents set to memory_manager="finetuned".',
     }
     SPLIT_WORDS = {
         "test": "test",
@@ -2037,6 +2252,8 @@ class FineTuning:
     }
 
     def _use_of(self, run: Dict[str, Any]) -> Optional[str]:
+        if run["kind"] == "manager":
+            return "memory_manager"
         if run["kind"] == "decision":
             return (
                 run["task"] if run["task"] in ("memory_routing", "relevance") else None
@@ -2297,6 +2514,14 @@ class FineTuning:
             if record:
                 return fine_tuned(record)
             return {"run_id": None, "label": "No router: each write names its store"}
+        if card == "memory_manager":
+            record = active.get("memory_manager")
+            if record:
+                return fine_tuned(record)
+            return {
+                "run_id": None,
+                "label": "No manager: the background model extracts facts",
+            }
         if card == "embedding":
             record = active.get("embedding")
             model = os.environ.get("MEMORIZZ_DEFAULT_EMBEDDING_MODEL", "")
@@ -2542,8 +2767,25 @@ class FineTuning:
             if card in ("memory_routing", "reranking") and a["choices"].get(card)
         ]
         others = [c for c in clients.clients(store["id"]) if c["pid"] != os.getpid()]
+        followers = None
+        if card == "memory_manager":
+            # Only agents set to follow the manager in use change with it; one
+            # that names a run or a folder keeps that.
+            followers = []
+            for agent in self.provider.list_memagents() or []:
+                data = (
+                    agent if isinstance(agent, dict) else getattr(agent, "__dict__", {})
+                )
+                setting = data.get("memory_manager")
+                if (
+                    isinstance(setting, dict)
+                    and setting.get("backend") == "finetuned"
+                    and setting.get("model") in (None, "active")
+                ):
+                    followers.append(str(data.get("name") or data.get("agent_id")))
         return {
             "card": card,
+            "manager_agents": followers,
             "store": store,
             "home": str(memorizz_home()),
             "agents": {
@@ -2775,6 +3017,7 @@ class FineTuning:
         "memory_routing": "per memory routed",
         "embedding": "per query embedded",
         "reranking": "per query, 10 memories reranked",
+        "memory_manager": "per turn or consolidation pass",
     }
 
     def speed(
@@ -2807,7 +3050,7 @@ class FineTuning:
                 lambda: self._timer(card, run=run),
             )
         ]
-        if card and not relevance:
+        if card and not relevance and run["kind"] != "manager":
             plan.append(self._speed_rival(run, card))
         rows = []
         for index, (role, label, make) in enumerate(plan):
@@ -2911,6 +3154,10 @@ class FineTuning:
             run["dataset_id"], status=ExampleStatus.ACCEPTED.value
         )
         rows = sorted(rows, key=lambda e: e.split != "test")[:count]
+        if run["kind"] == "manager":
+            from . import manager
+
+            return [manager.example_of(e.to_dict()) for e in rows]
         if run["kind"] == "decision":
             return [e.input["state"] for e in rows]
         pool = [str(e.input["positive"]) for e in rows if e.input.get("positive")]
@@ -2942,6 +3189,11 @@ class FineTuning:
         from .training.common import pick_device
 
         device = pick_device(None)
+        if run is not None and run["kind"] == "manager":
+            from ..memory_manager import MemoryManager
+
+            model = MemoryManager.load(self.model_dir(run["run_id"]))
+            return model.answer, device
         if run is not None and run["kind"] == "decision":
             model = self._decision_model(run["run_id"])
             return (lambda state: model.decide(state)), device
@@ -3006,7 +3258,11 @@ class FineTuning:
                         {**base, "dimensions": size},
                     ),
                 ]
-        if run["kind"] != "decision":
+        if run["kind"] == "manager":
+            current = (self.active().get("memory_manager") or {}).get("run_id")
+            if current and current != run_id and self.store.get_run(current):
+                steps.append(("the manager in use now", {"run_id": current}))
+        elif run["kind"] != "decision":
             steps.append(("the setup in use now", {"in_use": True}))
         results = []
         for i, (label, which) in enumerate(steps):
@@ -3023,6 +3279,7 @@ class FineTuning:
         persist: bool = True,
         progress: Optional[Callable[[str], None]] = None,
         dimensions: Optional[int] = None,
+        force: bool = False,
     ) -> Dict[str, Any]:
         """Put a fine-tuned model to work: the router for ``memory_type="auto"``
         writes, the embedding model (stored memories are re-embedded beside
@@ -3041,6 +3298,28 @@ class FineTuning:
             )
         say = progress or (lambda message: None)
         active = self.active()
+        if card == "memory_manager":
+            # A new manager replaces the one in use only when the scores say
+            # it may (``force`` overrides, for a person who has read them).
+            verdict = self.manager_gate(run_id)
+            if not verdict["passed"] and not force:
+                raise FineTuningError(
+                    "This manager has not earned the swap: "
+                    + verdict["reason"]
+                    + " Swap with force to put it in anyway."
+                )
+            from ..memory_manager import folder_problem
+
+            problem = folder_problem(self.model_dir(run_id))
+            if problem:
+                raise FineTuningError(problem)
+            if "previous:memory_manager" not in self._settings_keys():
+                self.store.set_setting(
+                    "previous:memory_manager",
+                    active.get("memory_manager") or {"run_id": None},
+                )
+            self._record_active(run_id, "memory_manager")
+            return {"swapped": card, "run_id": run_id, "gate": verdict}
         if card == "memory_routing":
             if "previous:memory_routing" not in self._settings_keys():
                 self.store.set_setting(
@@ -3082,7 +3361,12 @@ class FineTuning:
             raise FineTuningError(f"Swap one of: {', '.join(self.CARDS)}")
         say = progress or (lambda message: None)
         previous = self.store.get_setting(f"previous:{card}")
-        if card == "memory_routing":
+        if card == "memory_manager":
+            if previous and previous.get("run_id"):
+                self._record_active(previous["run_id"], "memory_manager")
+            else:
+                self.deactivate("memory_manager")
+        elif card == "memory_routing":
             if previous and previous.get("run_id"):
                 self.activate(previous["run_id"], "memory_routing")
             else:
@@ -3429,6 +3713,7 @@ class FineTuning:
                 "previous:memory_routing",
                 "previous:reranking",
                 "previous:embedding",
+                "previous:memory_manager",
             )
             if self.store.get_setting(key)
         }
@@ -3443,6 +3728,214 @@ class FineTuning:
             if value:
                 out[use] = value
         return out
+
+    # -- memory managers ---------------------------------------------------------
+
+    @staticmethod
+    def manager_scenarios() -> List[Dict[str, Any]]:
+        """The scenarios code can write memory manager examples from."""
+        from . import manager
+
+        return manager.scenarios()
+
+    def manager_try(
+        self,
+        *,
+        run_id: Optional[str] = None,
+        model: Optional[str] = None,
+        task: str = "turn",
+        user: str = "",
+        assistant: str = "",
+        memories: Optional[List[Dict[str, Any]]] = None,
+        today: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Ask a memory manager (a run, a model folder, or with neither the
+        one in use) for one turn's operations, or one consolidation pass's.
+        Nothing is written: the reply says what would be applied, what the
+        checks would skip and why, and each event's date as code resolves it."""
+        from ..memory_manager import MemoryManager, MemoryManagerConfig, resolve_when
+
+        try:
+            if run_id:
+                manager = MemoryManager.load(self.model_dir(run_id))
+            elif model:
+                manager = MemoryManager(MemoryManagerConfig.from_value(model))
+            else:
+                manager = MemoryManager("finetuned", provider=self.provider)
+            if manager.problem:
+                raise FineTuningError(manager.problem)
+            memories = list(memories or [])
+            if task == "consolidate":
+                reply = manager.consolidate(memories, today=today)
+            else:
+                if not str(user).strip():
+                    raise FineTuningError("Write what the user said")
+                reply = manager.turn(user, assistant, memories=memories, today=today)
+        except FineTuningError:
+            raise
+        except (RuntimeError, ValueError, TypeError) as exc:
+            raise FineTuningError(str(exc)) from None
+        out = reply.to_dict()
+        out["model"] = manager.label
+        if run_id:
+            run = self.run(run_id)
+            out["model"] = f"{run['label']} · {run['short_base']}"
+        for item in out.get("operations") or []:
+            op = item.get("op") if isinstance(item, dict) else None
+            if isinstance(op, dict) and op.get("op") == "RETAIN" and op.get("when"):
+                item["date"] = resolve_when(op["when"], reply.today)
+        return out
+
+    def manager_calls(
+        self,
+        *,
+        agent_id: Optional[str] = None,
+        task: Optional[str] = None,
+        only: Optional[str] = None,
+        limit: int = 100,
+    ) -> Dict[str, Any]:
+        """What memory managers did in use, newest first: each call's turn,
+        the memories the model saw, its reply and what was applied or
+        skipped. ``only`` narrows to "labelled" (corrected or confirmed),
+        "unlabelled", "skipped" (a check stopped an operation) or "fallback"
+        (the background model took over)."""
+        from ..memory_manager import ManagerLog
+
+        rows = ManagerLog(self.provider).calls(agent_id, task=task)
+
+        def has_skip(row: Dict[str, Any]) -> bool:
+            return any(o.get("status") == "skip" for o in row.get("operations") or [])
+
+        tests = {
+            "labelled": lambda r: bool(r.get("correction")),
+            "unlabelled": lambda r: not r.get("correction"),
+            "skipped": has_skip,
+            "fallback": lambda r: bool(r.get("fallback")),
+        }
+        if only and only not in tests:
+            raise FineTuningError(f"only must be one of {', '.join(tests)}")
+        used = {
+            (e.meta or {}).get("call_id")
+            for d in self.store.list_datasets()
+            if d.kind == "manager"
+            for e in self.store.examples(d.dataset_id)
+            if e.source == "production"
+        }
+        totals = {
+            "calls": len(rows),
+            "labelled": sum(1 for r in rows if r.get("correction")),
+            "skipped": sum(1 for r in rows if has_skip(r)),
+            "fallback": sum(1 for r in rows if r.get("fallback")),
+            "in_a_dataset": sum(1 for r in rows if r.get("call_id") in used),
+        }
+        chosen = [r for r in rows if not only or tests[only](r)]
+        return {
+            "totals": totals,
+            "total": len(chosen),
+            "rows": [
+                {**r, "in_a_dataset": r.get("call_id") in used}
+                for r in chosen[: max(1, min(int(limit), 500))]
+            ],
+        }
+
+    def manager_label_call(
+        self,
+        call_id: str,
+        *,
+        operations: Optional[List[Dict[str, Any]]] = None,
+        by: str = "",
+        note: str = "",
+    ) -> Dict[str, Any]:
+        """Label a logged call for the learning loop: ``operations`` is what
+        the manager should have written; without it the call is confirmed as
+        it stood."""
+        from ..memory_manager import ManagerLog
+
+        log = ManagerLog(self.provider)
+        try:
+            if operations is None:
+                return log.confirm(call_id, by=by)
+            return log.correct(call_id, operations, by=by, note=note)
+        except ValueError as exc:
+            raise FineTuningError(str(exc)) from None
+
+    def import_manager_calls(
+        self, dataset_id: str, *, agent_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Add every labelled call that is not in the dataset yet as an
+        example. A quarter are held back as test examples: the "recent
+        turns" a new manager must do at least as well on."""
+        from ..memory_manager import ManagerLog
+        from . import manager
+
+        dataset = self._dataset(dataset_id)
+        if dataset.kind != "manager":
+            raise FineTuningError("Logged calls go into a memory manager dataset")
+        have = {
+            (e.meta or {}).get("call_id")
+            for e in self.store.examples(dataset_id)
+            if e.source == "production"
+        }
+        records = [
+            r
+            for r in ManagerLog(self.provider).calls(agent_id)
+            if r.get("correction") and r.get("call_id") not in have
+        ]
+        examples, skipped = manager.from_calls(dataset_id, records)
+        self.store.add_examples(examples)
+        return {
+            "added": len(examples),
+            "held_back": sum(1 for e in examples if e.split == "test"),
+            "skipped": skipped,
+            "already": len(have),
+        }
+
+    def manager_gate(self, run_id: str) -> Dict[str, Any]:
+        """May this manager replace the one in use? With none in use it may
+        (it replaces the background model's extraction, which is not scored
+        here). Otherwise, on every held-out set both were scored on, it must
+        be no more than two points of ops_exact worse on a fixed set and at
+        least as good on a set of recent production turns."""
+        from . import manager
+
+        run = self.store.get_run(run_id)
+        if run is None or run.kind != "manager":
+            raise FineTuningError(f"Run {run_id} is not a memory manager")
+        current = (self.active().get("memory_manager") or {}).get("run_id")
+        if not current or current == run_id:
+            return {
+                "status": "passed",
+                "passed": True,
+                "checks": [],
+                "in_use": current,
+                "reason": (
+                    "This manager is the one in use."
+                    if current
+                    else "No manager is in use, so there is none to be worse than."
+                ),
+            }
+        datasets = {d.dataset_id: d for d in self.store.list_datasets()}
+
+        def scores(which: str) -> Dict[tuple, Dict[str, Any]]:
+            out: Dict[tuple, Dict[str, Any]] = {}
+            for e in self.store.list_evals():  # oldest first: the newest wins
+                d = datasets.get(e.get("dataset_id"))
+                fair = e.get("split") in ("test", "validation", "held_out") or (
+                    d is not None and d.test_set
+                )
+                if fair and (e.get("model") or {}).get("run_id") == which:
+                    out[(e["dataset_id"], e["split"])] = e
+            return out
+
+        recent = {
+            d.dataset_id
+            for d in datasets.values()
+            if d.kind == "manager"
+            and any(e.source == "production" for e in self.store.examples(d.dataset_id))
+        }
+        verdict = manager.gate(scores(run_id), scores(current), recent)
+        verdict["in_use"] = current
+        return verdict
 
     def route(self, text: str) -> Dict[str, Any]:
         """Where to store ``text``, from the active memory-routing model."""

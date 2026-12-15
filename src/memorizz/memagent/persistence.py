@@ -215,6 +215,11 @@ def save_agent(agent):
                 if getattr(agent, "decision_model", None) is not None
                 else None
             ),
+            memory_manager=(
+                agent.manager_model.to_dict()
+                if getattr(agent, "manager_model", None) is not None
+                else None
+            ),
             entity_policy=(
                 # The default policy is not saved; a bound user record or a
                 # read-only agent is.
@@ -858,6 +863,7 @@ def _saved_settings(saved_memagent: Any) -> Dict[str, Any]:
         "memory_routing": _dict_or_none(field("memory_routing")),
         "reranker": _dict_or_none(field("reranker")),
         "decision_model": _dict_or_none(field("decision_model")),
+        "memory_manager": _dict_or_none(field("memory_manager")),
         "entity_policy": _dict_or_none(field("entity_policy")),
         "tools": field("tools"),
         "persona": field("persona"),
@@ -1223,6 +1229,24 @@ def _refresh_decision_model(agent, decision_model) -> None:
         agent.with_decision_model(saved)
 
 
+def _refresh_memory_manager(agent, memory_manager) -> None:
+    from ..memory_manager import MemoryManagerConfig
+
+    saved = MemoryManagerConfig.from_value(memory_manager)
+    current = getattr(agent, "manager_model", None)
+    # A function or a provider object is saved by name only; the one passed
+    # to this agent in this process stays.
+    if (
+        saved is not None
+        and isinstance(current, MemoryManagerConfig)
+        and current.function is not None
+        and (saved.backend, saved.model) == (current.backend, current.model)
+    ):
+        return
+    if saved != current:
+        agent.with_memory_manager(saved)
+
+
 def _refresh_persona(agent, persona) -> None:
     # set_persona registers the persona evolution tools (update_persona,
     # read_persona) when a persona is added here, not just via __init__.
@@ -1546,6 +1570,7 @@ _REFRESH_STEPS: Tuple[Tuple[Tuple[str, ...], Callable[..., None]], ...] = (
     (("background_llm_config", "memory_consolidation"), _refresh_background),
     (("memory_routing", "reranker", "entity_policy"), _refresh_memory_models),
     (("decision_model",), _refresh_decision_model),
+    (("memory_manager",), _refresh_memory_manager),
     (("tools",), _code_owned),
     (("persona",), _refresh_persona),
     (("persona_learning",), _refresh_persona_learning),

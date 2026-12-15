@@ -162,10 +162,17 @@ keeping, which memory a request needs, whether a cached answer fits the
 question as asked, how a new note relates to stored ones, and which tool a
 request needs, if any.
 
+A [memory manager](docs/guides/memory-manager.md) goes one step further: a
+small language model fine-tuned to write the memory operations themselves
+after each turn (keep this, change that one, forget that one, ask the user),
+with code checking every operation before anything is stored. You train one
+on the Fine-tuning page or with `memorizz finetune`.
+
 Read about [continual learning](docs/guides/continual-learning.md),
 [persona learning](docs/guides/persona-learning.md),
 [fine-tuning](docs/guides/fine-tuning.md),
 [decision models](docs/guides/decision-models.md), the
+[memory manager](docs/guides/memory-manager.md), the
 [learning control plane](docs/guides/learning-control-plane.md), the
 [forgetting mechanism](docs/guides/forgetting-mechanism.md), and
 [evaluation methods](docs/evaluation-suite.md).

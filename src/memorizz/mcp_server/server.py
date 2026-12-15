@@ -1456,7 +1456,7 @@ def create_memorizz_mcp_server(
         name: str = "",
         spec: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Create a dataset: kind decision (task memory_routing, relevance or custom), embedding (retrieval) or reranker (relevance). spec overrides the task's question and options."""
+        """Create a dataset: kind decision (task memory_routing, relevance or custom), embedding (retrieval), reranker (relevance) or manager (memory_manager). spec overrides the task's question and options."""
         return await _tool_call(
             finetune.create_dataset,
             current_identity(),
@@ -1501,8 +1501,9 @@ def create_memorizz_mcp_server(
         context: str = "",
         topic: str = "",
         from_memory: bool = False,
+        scenarios: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        """Write synthetic examples with a teacher LLM (provider/model) and check each blind (verifier, e.g. typesafe/jev-latest). Left pending for review."""
+        """Write synthetic examples with a teacher LLM (provider/model) and check each blind (verifier, e.g. typesafe/jev-latest). Left pending for review. A memory manager dataset needs no teacher: code writes its examples from scenarios (all of them when none are named)."""
         return await _tool_call(
             finetune.generate,
             dataset_id,
@@ -1513,6 +1514,7 @@ def create_memorizz_mcp_server(
             context=context,
             topic=topic,
             from_memory=from_memory,
+            scenarios=scenarios,
         )
 
     @server.tool(annotations=execute)

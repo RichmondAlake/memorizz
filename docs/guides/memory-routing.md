@@ -264,3 +264,12 @@ rerankers (marked when their key is missing) and the rerankers fine-tuned in
 this store; the router list shows the same for routers. *Route what the user
 says after each turn* is `capture_turns`. The Playground's *How this agent
 remembers* shows both.
+
+## A memory manager in place of extraction
+
+`MemoryRoutingConfig(manager=...)`, or `memory_manager=` on the agent, hands
+each turn to a small fine-tuned model that writes memory operations (store,
+change, forget, ask) where the background model's fact extraction ran. The
+extraction gate before it and write dedupe after it are unchanged, and the
+background model takes over whenever the manager's reply cannot be used. See
+[Memory Manager](memory-manager.md).

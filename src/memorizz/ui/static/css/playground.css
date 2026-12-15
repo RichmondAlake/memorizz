@@ -26,7 +26,13 @@ body.page-playground .main-content > * {
 
 .pg-app {
     --rail-w: 264px;
-    --inspector-w: 380px;
+    /* The room the conversations rail takes beside the chat (none as a drawer). */
+    --rail-space: var(--rail-w);
+    /* The inspector's width as asked for by dragging its divider; it gives
+       way so the chat always keeps --chat-min. */
+    --inspector-pref: 380px;
+    --chat-min: 460px;
+    --inspector-w: clamp(300px, var(--inspector-pref), calc(100% - var(--rail-space) - var(--chat-min)));
     --thread-w: 780px;
     display: grid;
     grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--inspector-w);
@@ -41,6 +47,17 @@ body.page-playground .main-content > * {
 
 .pg-app.inspector-collapsed {
     --inspector-w: 0px;
+}
+
+/* No easing while the divider is dragged: the pane follows the pointer. */
+.pg-app.is-resizing {
+    transition: none;
+}
+
+body.pg-is-resizing {
+    cursor: col-resize;
+    user-select: none;
+    -webkit-user-select: none;
 }
 
 .pg-icon-btn {
@@ -2060,6 +2077,57 @@ body.theme-light .pg-composer {
     background: var(--bg-secondary);
     border-left: 1px solid var(--border-subtle);
     transition: none;
+    position: relative;
+}
+
+/* The divider: drag it, or use the arrow keys, to give the inspector room. */
+.pg-resizer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 6;
+    width: 9px;
+    cursor: col-resize;
+    touch-action: none;
+    outline: none;
+}
+
+.pg-resizer::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 2px;
+    background: var(--accent-primary);
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.pg-resizer::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 3px;
+    width: 3px;
+    height: 34px;
+    margin-top: -17px;
+    border-radius: 2px;
+    background: var(--border-color);
+    transition: background-color 120ms ease;
+}
+
+.pg-resizer:hover::before,
+.pg-resizer:focus-visible::before,
+.pg-app.is-resizing .pg-resizer::before {
+    opacity: 1;
+}
+
+.pg-resizer:hover::after,
+.pg-resizer:focus-visible::after,
+.pg-app.is-resizing .pg-resizer::after {
+    background: var(--accent-primary);
 }
 
 .pg-app.inspector-collapsed .pg-inspector {
@@ -2303,6 +2371,7 @@ body.theme-light .pg-composer {
 @media (max-width: 1199px) {
     .pg-app,
     .pg-app.rail-collapsed {
+        --rail-space: 0px;
         grid-template-columns: minmax(0, 1fr) var(--inspector-w);
     }
 
@@ -2346,7 +2415,7 @@ body.theme-light .pg-composer {
         right: 0;
         bottom: 0;
         z-index: 40;
-        width: min(420px, 92vw);
+        width: clamp(min(300px, 92vw), var(--inspector-pref), 92vw);
         box-shadow: var(--shadow-md);
     }
 
@@ -2512,6 +2581,14 @@ body.theme-light .pg-composer {
 .pg-activity-failures button:hover { text-decoration: underline; }
 .pg-activity-failures span { color: var(--text-secondary); font-size: 13px; }
 .pg-trace-item.is-focused { outline: 2px solid var(--accent-danger); outline-offset: 2px; }
+/* The turn picked in the Traces tab, marked in the chat for a moment. */
+.pg-message { scroll-margin-top: 16px; }
+.pg-message.is-located {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 4px;
+    border-radius: 10px;
+    transition: outline-color 0.4s ease;
+}
 
 
 /* Empty conversation: the agent's mark over the greeting, then suggestions. */
@@ -2825,6 +2902,14 @@ body.theme-light .pg-composer {
 }
 
 .pg-fact-link:hover { text-decoration: underline; }
+
+/* What a fact covers, on its own line under the value. */
+.pg-fact-sub {
+    display: block;
+    margin-top: 2px;
+    color: var(--text-muted);
+    font-size: 12px;
+}
 
 /* Inside a group the fields stack, and a long path in a hint wraps. */
 .cfg-group > .config-grid { grid-template-columns: minmax(0, 1fr); }
@@ -3748,4 +3833,489 @@ body.theme-light #pg-panel-traces {
     font-family: var(--console-mono, ui-monospace, monospace);
     font-size: 11px;
     word-break: break-word;
+}
+
+/* ---------- Inspector, wider: content takes more columns ---------- */
+
+.pg-inspector.is-wide .pg-tr-kpis {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+
+.pg-inspector.is-wide .pg-tr-meta {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* ---------- Context tab: what the model is sent ----------
+   One bar shows what the request is made of; each part below carries the
+   bar's colour and its share in tokens. */
+
+.pg-ctx {
+    --ctx-system: var(--accent-primary);
+    --ctx-tools: var(--accent-warning);
+    --ctx-memory: #0ea5e9;
+    --ctx-history: #a371f7;
+}
+
+/* Which request is shown: the next one, or one a past turn sent. */
+.pg-ctx-step {
+    position: sticky;
+    top: -16px;
+    z-index: 3;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    margin: -16px -16px 16px;
+    padding: 10px 16px;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.pg-ctx-step-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.pg-ctx-step-btn:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+}
+
+.pg-ctx-step-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.pg-ctx-step-label {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    text-align: center;
+}
+
+.pg-ctx-step-label strong {
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.pg-ctx-step-sub {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 6px;
+    color: var(--text-muted);
+    font-size: 11.5px;
+}
+
+.pg-ctx-step-sub #context-window-count:not(:empty)::before {
+    content: "·";
+    margin-right: 6px;
+}
+
+/* The history part already counts the messages of the next request. */
+.pg-ctx:has([data-context-preview]:not([hidden])) #context-window-count {
+    display: none;
+}
+
+.pg-ctx-budget-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 12px;
+    margin-bottom: 9px;
+}
+
+.pg-ctx-budget-total,
+.pg-ctx-budget-window {
+    margin: 0;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.pg-ctx-budget-total {
+    color: var(--text-secondary);
+}
+
+.pg-ctx-budget-total strong {
+    margin-right: 3px;
+    color: var(--text-primary);
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+.pg-ctx-budget-window {
+    color: var(--text-muted);
+}
+
+.pg-ctx-bar {
+    display: flex;
+    gap: 2px;
+    height: 10px;
+    overflow: hidden;
+    background: var(--bg-tertiary);
+    border-radius: 5px;
+}
+
+.pg-ctx-seg {
+    flex: 0 0 0;
+    min-width: 3px;
+    background: var(--text-muted);
+    transition: flex-grow 240ms ease;
+}
+
+.pg-ctx-seg[hidden] { display: none; }
+.pg-ctx-seg[data-part="system"] { background: var(--ctx-system); }
+.pg-ctx-seg[data-part="tools"] { background: var(--ctx-tools); }
+.pg-ctx-seg[data-part="memory"] { background: var(--ctx-memory); }
+.pg-ctx-seg[data-part="history"] { background: var(--ctx-history); }
+
+/* A past request: how much of the window it filled. */
+.pg-ctx-bar--window .pg-ctx-seg {
+    flex: none;
+    background: var(--text-secondary);
+}
+
+.pg-ctx-note {
+    margin: 8px 0 0;
+    color: var(--text-muted);
+    font-size: 11.5px;
+    line-height: 1.5;
+}
+
+.pg-ctx-parts {
+    margin-top: 14px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.pg-ctx-part {
+    border-top: 1px solid var(--border-subtle);
+}
+
+.pg-ctx-part[data-part="system"] { --ctx-key: var(--ctx-system); }
+.pg-ctx-part[data-part="tools"] { --ctx-key: var(--ctx-tools); }
+.pg-ctx-part[data-part="memory"] { --ctx-key: var(--ctx-memory); }
+.pg-ctx-part[data-part="history"] { --ctx-key: var(--ctx-history); }
+
+.pg-ctx-part > summary,
+.pg-ctx-part-head {
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr) auto 10px;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 2px;
+    font-size: 13px;
+    list-style: none;
+}
+
+.pg-ctx-part > summary {
+    cursor: pointer;
+}
+
+.pg-ctx-part > summary::-webkit-details-marker {
+    display: none;
+}
+
+.pg-ctx-part > summary::after {
+    content: "";
+    grid-column: 4;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid var(--text-muted);
+    border-bottom: 1.5px solid var(--text-muted);
+    transform: rotate(-45deg);
+    transition: transform 140ms ease;
+}
+
+.pg-ctx-part[open] > summary::after {
+    transform: translateY(-2px) rotate(45deg);
+}
+
+.pg-ctx-part > summary:hover .pg-ctx-part-name {
+    color: var(--accent-primary);
+}
+
+.pg-ctx-part > summary:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+    border-radius: 6px;
+}
+
+.pg-ctx-key {
+    width: 8px;
+    height: 8px;
+    background: var(--ctx-key, var(--text-muted));
+    border-radius: 2px;
+}
+
+.pg-ctx-part-name {
+    overflow: hidden;
+    color: var(--text-primary);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pg-ctx-part-count {
+    margin-left: 4px;
+    color: var(--text-muted);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+}
+
+.pg-ctx-part-tokens {
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* Lines up with the part's name, past its colour key. */
+.pg-ctx-part-body {
+    padding: 0 2px 14px 20px;
+}
+
+.pg-ctx-sub {
+    margin: 12px 0 4px;
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+.pg-ctx-part-body > .pg-ctx-sub:first-child {
+    margin-top: 0;
+}
+
+.pg-ctx-text {
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.pg-ctx-clamp {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--lines, 4);
+    line-clamp: var(--lines, 4);
+}
+
+.pg-ctx-clamp.is-open {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+}
+
+.pg-ctx-more,
+.pg-ctx-link {
+    padding: 0;
+    color: var(--accent-primary);
+    background: none;
+    border: 0;
+    cursor: pointer;
+    font: inherit;
+}
+
+.pg-ctx-more {
+    margin-top: 3px;
+    font-size: 11.5px;
+}
+
+.pg-ctx-more:hover,
+.pg-ctx-link:hover {
+    text-decoration: underline;
+}
+
+.pg-ctx-empty {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.pg-ctx-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 14px;
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+.pg-ctx-facts dt { color: var(--text-muted); }
+.pg-ctx-facts dd { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.pg-ctx-goals { margin: 0; padding-left: 16px; }
+
+.pg-ctx-fold {
+    margin-top: 12px;
+}
+
+.pg-ctx-fold > summary {
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.pg-ctx-fold > summary:hover {
+    color: var(--text-primary);
+}
+
+.pg-ctx-pre {
+    max-height: 460px;
+    margin: 8px 0 0;
+    padding: 10px 12px;
+    overflow: auto;
+    color: var(--text-secondary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.pg-ctx-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.pg-ctx-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px 24px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.pg-ctx-tool {
+    min-width: 0;
+}
+
+.pg-ctx-tool-name {
+    padding: 0;
+    color: var(--text-primary);
+    background: none;
+    font: 500 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow-wrap: anywhere;
+}
+
+.pg-ctx-tool-text {
+    margin: 1px 0 0;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.pg-ctx-msgs {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.pg-ctx-msg {
+    padding-left: 10px;
+    border-left: 2px solid var(--border-color);
+}
+
+.pg-ctx-msg[data-role="assistant"] {
+    border-left-color: color-mix(in srgb, var(--ctx-history) 60%, transparent);
+}
+
+.pg-ctx-msg-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 2px;
+    font-size: 12px;
+}
+
+.pg-ctx-msg-role {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.pg-ctx-msg-head time {
+    color: var(--text-muted);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* A past turn's request. */
+.pg-ctx-snapshot > .pg-ctx-note:first-child {
+    margin-top: 0;
+}
+
+.pg-ctx-call {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.pg-ctx-call select {
+    flex: 1;
+    min-width: 0;
+}
+
+.pg-ctx-snapshot .pg-ctx-part-body {
+    padding-bottom: 12px;
+}
+
+.pg-ctx-snapshot .pg-ctx-pre {
+    margin-top: 0;
+}
+
+.pg-ctx-snapshot .pg-ctx-pre + .pg-ctx-pre {
+    margin-top: 8px;
+}
+
+/* With room, tools sit two across; with more, history gets its own column. */
+.pg-inspector.is-wide .pg-ctx-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pg-inspector.is-xwide [data-context-preview] .pg-ctx-parts {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    column-gap: 32px;
+    border-bottom: 0;
+}
+
+.pg-inspector.is-xwide [data-context-preview] .pg-ctx-col {
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pg-ctx-seg,
+    .pg-ctx-part > summary::after,
+    .pg-resizer::before,
+    .pg-resizer::after {
+        transition: none;
+    }
 }

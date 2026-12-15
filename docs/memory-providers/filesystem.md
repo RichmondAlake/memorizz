@@ -32,9 +32,10 @@ agent = MemAgent(name="durable-agent")
 ```
 
 Set `MEMORIZZ_HOME` to relocate all MemoRizz state, or set
-`MEMORIZZ_MEMORY_ROOT` to relocate only memory data. For an intentionally
-stateless agent, pass `memory_provider=False`; `memory_types=[]` disables active
-memory retrieval but retains the provider for agent/config persistence.
+`MEMORIZZ_MEMORY_ROOT` to relocate only memory data. For an agent that keeps
+nothing at all, pass `memory_provider=False`. `memory_types=[]` is stateless
+too: no turn is read or written, and the provider only holds the agent's own
+record and its traces.
 
 Pass an explicit provider when you need a different root or embedding setup:
 

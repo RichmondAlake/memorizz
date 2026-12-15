@@ -134,9 +134,19 @@ class ConsolidationConfig:
     #: Also drop the vectors of suppressed rows (they are embedded again when
     #: a row is restored and the next cycle runs). Off by default.
     refine_drop_suppressed_vectors: bool = False
+    #: A memory manager (memorizz.memory_manager) reviews the user's own
+    #: record in place of the background model: it proposes merges of facts
+    #: said twice, the newer of two that disagree and summaries of old
+    #: events, as operations of the plan. None follows the agent's
+    #: ``memory_manager``; False keeps the background model; True,
+    #: ``"finetuned:<run id>"`` or a model folder turns it on here.
+    manager: Any = None
 
     def __post_init__(self) -> None:
         from ..decision_models import feature_setting
+        from ..memory_manager import manager_setting
+
+        object.__setattr__(self, "manager", manager_setting(self.manager))
 
         object.__setattr__(self, "refine_cycle", _truthy(self.refine_cycle))
         for name in ("refine_verify", "refine_compact"):
@@ -211,9 +221,11 @@ class ConsolidationConfig:
 
     def to_dict(self) -> Dict[str, Any]:
         from ..decision_models import saved_setting
+        from ..memory_manager import saved_setting as saved_manager
 
         out = {name: getattr(self, name) for name in self.__dataclass_fields__}
         out["relations"] = saved_setting(self.relations)
+        out["manager"] = saved_manager(self.manager)
         return out
 
 
@@ -873,6 +885,10 @@ class MemoryConsolidator:
         config: Optional[ConsolidationConfig] = None,
         knowledge_base_ids: Iterable[str] = (),
         decision_model: Any = None,
+        manager: Any = None,
+        entity_policy: Any = None,
+        observe: Optional[Callable[[Dict[str, Any]], None]] = None,
+        manager_reads_turns: bool = False,
     ) -> None:
         if provider is None:
             raise ValueError("Memory consolidation requires a memory provider")
@@ -887,6 +903,15 @@ class MemoryConsolidator:
         self.decision_model = DecisionModelConfig.from_value(decision_model)
         self.knowledge_base_ids = frozenset(str(item) for item in knowledge_base_ids)
         self.entities = EntityMemory(provider)
+        #: A :class:`~memorizz.memory_manager.MemoryManager` that reviews the
+        #: user's own record in place of the background model, the policy
+        #: that says which record that is, and where its call is traced.
+        self.manager = manager
+        self.entity_policy = entity_policy
+        self._observe = observe
+        #: The manager also read each turn as it happened, so conversations
+        #: are not mined for facts a second time.
+        self.manager_reads_turns = bool(manager_reads_turns)
 
     # -- planning ------------------------------------------------------------
 
@@ -972,6 +997,21 @@ class MemoryConsolidator:
                 )
             )
         generate = text_generator(self.model)
+        # The memory manager reviews the user's own record. When it also
+        # read each turn as it happened, no conversation is mined for facts
+        # a second time.
+        managed: Optional[set] = None
+        if entities and self.manager is not None and self.config.review_attributes:
+            merged_now = {
+                entity_id
+                for op in ops
+                if op.kind == MERGE_ENTITIES
+                for entity_id in (op.target_id, *op.details["duplicate_entity_ids"])
+            }
+            found = self._manager_review(memory, user_id, merged_now, warnings)
+            if found is not None:
+                ops.extend(found[0])
+                managed = found[1]
         if generate is not None and entities:
             if self.config.review_attributes:
                 merged = {
@@ -981,9 +1021,13 @@ class MemoryConsolidator:
                     for entity_id in (op.target_id, *op.details["duplicate_entity_ids"])
                 }
                 ops.extend(
-                    self._attribute_review(generate, memory, user_id, merged, warnings)
+                    self._attribute_review(
+                        generate, memory, user_id, merged, warnings, skip=managed
+                    )
                 )
-            if self.config.extract_facts and thread_ids:
+            if managed is not None and self.manager_reads_turns:
+                pass
+            elif self.config.extract_facts and thread_ids:
                 ops.extend(
                     self._new_facts(
                         generate, memory, user_id, list(thread_ids), since, warnings
@@ -991,6 +1035,7 @@ class MemoryConsolidator:
                 )
         elif (
             generate is None
+            and managed is None
             and entities
             and (
                 self.config.review_attributes
@@ -998,14 +1043,194 @@ class MemoryConsolidator:
             )
         ):
             warnings.append("no model: attribute review and fact extraction skipped")
+        labels = [
+            f"memory manager {self.manager.label}" if managed is not None else None,
+            _model_label(self.model) if generate is not None else None,
+        ]
         return ConsolidationPlan(
             plan_id=ConsolidationPlan.make_id(memory, user_id, ops),
             memory_id=memory,
             user_id=user_id,
             ops=tuple(ops),
-            model=_model_label(self.model) if generate is not None else None,
+            model=" + ".join(label for label in labels if label) or None,
             warnings=tuple(warnings),
         )
+
+    def _manager_review(
+        self,
+        memory_id: str,
+        user_id: Optional[str],
+        merged: set,
+        warnings: List[str],
+    ) -> Optional[Tuple[List[ConsolidationOp], set]]:
+        """The memory manager's review of the user's own record, as plan
+        operations, with the ids of the records it covered.
+
+        MERGE, RESOLVE and SUMMARISE each retire the facts they name and add
+        the one that stands for them, so the plan is approved and restored
+        like any other. When the merged wording is one of the facts as it
+        stands, that fact stays and only the others are retired. None when
+        there is no such record, or the reply could not be used (the
+        background model then reviews it)."""
+        from datetime import datetime as _datetime
+        from datetime import timezone as _timezone
+
+        from .. import memory_manager as mm
+        from ..memagent.managed_memory import attribute_rows, number, user_record
+
+        try:
+            records = self.entities.list_entities(memory_id=memory_id, user_id=user_id)
+        except Exception as exc:
+            warnings.append(f"memory manager review skipped: {type(exc).__name__}")
+            return None
+        record = user_record(self.entity_policy, records)
+        if (
+            not record
+            or str(record.get("entity_id")) in merged
+            or record.get("superseded_by")
+        ):
+            return None
+        entity_id = str(record.get("entity_id"))
+        rows = [row for row in attribute_rows(record) if not row["ref"].get("pinned")]
+        if len(rows) < 2:
+            return [], {entity_id}
+        view, refs = number(rows, limit=self.manager.manifest.max_memories)
+        started_at = _datetime.now(_timezone.utc)
+        reply = self.manager.consolidate(view)
+        if callable(self._observe):
+            try:
+                self._observe(
+                    {
+                        "feature": "memory manager consolidation",
+                        "model": reply.model,
+                        "backend": self.manager.config.backend,
+                        "count": 1,
+                        "answers": [reply.summary()],
+                        "loads": reply.loads,
+                        "status": "success" if reply.ok else "error",
+                        "duration_ms": round(reply.seconds * 1000, 3),
+                        "started_at": started_at,
+                    }
+                )
+            except Exception:
+                logger.debug("Tracing a memory manager call failed", exc_info=True)
+        try:
+            mm.ManagerLog(self.provider).record_call(
+                self.agent_id or "",
+                {
+                    **reply.to_dict(),
+                    "user": "",
+                    "assistant": "",
+                    "memory_id": memory_id,
+                    "user_id": user_id,
+                    "fallback": not reply.ok,
+                },
+            )
+        except Exception as exc:
+            logger.debug("Logging a memory manager call failed: %s", exc)
+        if not reply.ok:
+            warnings.append(
+                "the memory manager's reply could not be used; "
+                "the background model reviewed instead"
+            )
+            return None
+        for item in reply.skipped:
+            warnings.append(
+                f"memory manager {item.op.get('op')} skipped: {item.reason}"
+            )
+        by_id = {row["id"]: row for row in view}
+        names = {
+            str(attribute.get("name") or "").casefold()
+            for attribute in record.get("attributes") or []
+            if isinstance(attribute, dict)
+        }
+        why = {"MERGE": "duplicate", "RESOLVE": "outdated", "SUMMARISE": "summarised"}
+        said = {
+            "MERGE": "the memory manager merged it with {kept}",
+            "RESOLVE": "the memory manager kept the newer {kept}",
+            "SUMMARISE": "the memory manager summarised it in {kept}",
+        }
+        ops: List[ConsolidationOp] = []
+        for checked in reply.to_apply:
+            op = checked.op
+            name = op["op"]
+            sources = [refs[str(i)] for i in op["ids"]]
+            if any(ref.get("store") != "entity" for ref in sources):
+                continue
+            content = " ".join(str(op["content"]).split())[:500]
+            kept = next(
+                (
+                    ref
+                    for ref in sources
+                    if _normalized(ref.get("value")) == _normalized(content)
+                ),
+                None,
+            )
+            kept_name = kept["name"] if kept else mm.slug(content)
+            if kept is None:
+                taken = names | {
+                    str(o.details.get("attribute") or "").casefold()
+                    for o in ops
+                    if o.kind == ADD_FACT
+                }
+                base, n = kept_name, 2
+                while kept_name.casefold() in taken:
+                    kept_name, n = f"{base}_{n}", n + 1
+                dates = sorted(
+                    str(by_id[str(i)].get("event_date"))
+                    for i in op["ids"]
+                    if by_id[str(i)].get("event_date")
+                )
+                episodic = name == "SUMMARISE" or op.get("type") == "episodic"
+                ops.append(
+                    ConsolidationOp(
+                        kind=ADD_FACT,
+                        memory_type=MemoryType.ENTITY_MEMORY.value,
+                        target_id=entity_id,
+                        reason=f"memory manager {name.lower()} of "
+                        + ", ".join(str(ref["name"]) for ref in sources),
+                        details={
+                            "entity": record.get("name"),
+                            "entity_type": record.get("entity_type"),
+                            "attribute": kept_name,
+                            "value": content,
+                            "fact_kind": "event"
+                            if episodic
+                            else next(
+                                (
+                                    ref["kind"]
+                                    for ref in sources
+                                    if ref.get("kind") in ("fact", "preference")
+                                ),
+                                "fact",
+                            ),
+                            "valid_from": dates[0] if episodic and dates else None,
+                            "manager_op": name,
+                            "sources": [str(ref["name"]) for ref in sources],
+                        },
+                    )
+                )
+            for ref in sources:
+                if kept is not None and ref is kept:
+                    continue
+                ops.append(
+                    ConsolidationOp(
+                        kind=RETIRE_ATTRIBUTE,
+                        memory_type=MemoryType.ENTITY_MEMORY.value,
+                        target_id=entity_id,
+                        reason=said[name].format(kept=kept_name),
+                        details={
+                            "entity": record.get("name"),
+                            "attribute": ref["name"],
+                            "value": ref.get("value"),
+                            "kept": kept_name,
+                            "kept_value": content,
+                            "why": why[name],
+                            "manager_op": name,
+                        },
+                    )
+                )
+        return ops, {entity_id}
 
     def _entity_duplicates(
         self, memory_id: str, user_id: Optional[str], warnings: List[str]
@@ -1319,8 +1544,10 @@ class MemoryConsolidator:
         user_id: Optional[str],
         merged: set,
         warnings: List[str],
+        skip: Optional[set] = None,
     ) -> List[ConsolidationOp]:
-        """The model names the pairs; the code decides what goes.
+        """The model names the pairs; the code decides what goes. Records in
+        ``skip`` were reviewed by the memory manager and are left out.
 
         Of two attributes holding one fact, the newer stays. Two entities
         merge only when they also share at least two facts word for word, or
@@ -1350,8 +1577,11 @@ class MemoryConsolidator:
         candidates = [
             record
             for record in records
-            if _facts(record) >= 2
-            or (_facts(record) == 1 and str(record.get("entity_id")) in paired)
+            if str(record.get("entity_id")) not in (skip or ())
+            and (
+                _facts(record) >= 2
+                or (_facts(record) == 1 and str(record.get("entity_id")) in paired)
+            )
         ]
         candidates.sort(
             key=lambda record: str(record.get("updated_at") or ""), reverse=True
@@ -2033,6 +2263,19 @@ class MemoryConsolidator:
                     "value": details["value"],
                     "confidence": 0.7,
                     "source": source,
+                    # A memory manager's merge says what kind of fact stands
+                    # for the ones it replaced, and when a summary's events
+                    # began.
+                    **(
+                        {"kind": details["fact_kind"]}
+                        if details.get("fact_kind") in ("fact", "preference", "event")
+                        else {}
+                    ),
+                    **(
+                        {"valid_from": details["valid_from"]}
+                        if details.get("valid_from")
+                        else {}
+                    ),
                 }
             ],
             memory_id=plan.memory_id,

@@ -9,6 +9,10 @@ answers the question directly instead, with a probability for every answer:
 this request need, if any?", "does the new memory contradict the stored
 one?".
 
+A decision model chooses between answers. A [memory manager](memory-manager.md)
+is the other kind of small model in the memory layer: it writes the memory
+operations themselves.
+
 MemoRizz can ask one in seven places. Each is off until you turn it on, and
 each falls back to what MemoRizz does without one when the model fails.
 

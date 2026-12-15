@@ -79,6 +79,7 @@ class MemAgentBuilder:
         self._memory_routing: Any = None
         self._reranker: Any = None
         self._decision_model: Any = None
+        self._memory_manager: Any = None
         self._approval_store = None
         self._delegation_config = None
         self._semantic_layer = None
@@ -671,6 +672,15 @@ class MemAgentBuilder:
         self._decision_model = decision_model
         return self
 
+    def with_memory_manager(self, memory_manager: Any) -> "MemAgentBuilder":
+        """The memory manager: a small model that writes the memory
+        operations after each turn and in consolidation.
+        ``"finetuned:<run id>"``, ``"finetuned"`` (the one in use), a model
+        folder, a MemoRizz LLM provider or your own function. See
+        :mod:`memorizz.memory_manager`."""
+        self._memory_manager = memory_manager
+        return self
+
     def with_embedding_provider(
         self, provider: str, config: Dict[str, Any] = None
     ) -> "MemAgentBuilder":
@@ -824,6 +834,7 @@ class MemAgentBuilder:
                 memory_routing=self._memory_routing,
                 reranker=self._reranker,
                 decision_model=self._decision_model,
+                memory_manager=self._memory_manager,
             )
             agent.environment_reports = {
                 key: dict(value) if isinstance(value, dict) else value

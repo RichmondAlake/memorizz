@@ -1,5 +1,188 @@
 # Changelog
 
+## 0.17.36 — 2026-12-15
+
+### Added
+
+- **A memory manager.** `MemAgent(memory_manager=...)` hands each turn to a
+  small fine-tuned language model that writes the memory operations to carry
+  out, where the background model's fact extraction ran: `RETAIN` a fact, an
+  event or a standing instruction, `REFINE` a stored memory, `FORGET` one,
+  `ASK_USER` when a message disagrees with what is stored, or `NOOP`. In
+  memory consolidation it reviews the user's own record with `MERGE`,
+  `RESOLVE` and `SUMMARISE`, which become steps of a dry-run plan. It is off
+  until a manager is named: a model folder, `"finetuned"` (the one swapped in
+  on the Fine-tuning page), `"finetuned:<run id>"`, an LLM provider or your
+  own function. `MemoryRoutingConfig(manager=...)` and
+  `ConsolidationConfig(manager=...)` set it per feature, and
+  `agent.with_memory_manager(...)` on a built agent. The setting is saved
+  with the agent. When the manager cannot run or its reply is not valid, the
+  background model does the work as before. See
+  [Memory Manager](docs/guides/memory-manager.md).
+- **Code checks every operation.** An operation naming a memory the model
+  was not shown, a second change to one memory, a merge of fewer than two
+  memories, a missing field, or a new fact or refined value that shares no
+  words with the message is skipped and logged; the rest of the reply
+  applies. Nothing is
+  deleted: a replaced value stays in its history and a forgotten fact is
+  retired and restorable.
+- **The manager reads the user's message, not the assistant's reply.**
+  Every turn, in training and in use, carries the same neutral line where
+  the reply would be (`ManagerManifest.neutral_reply`, "Good to know."). A
+  real reply repeats what the assistant remembers, and the model stored the
+  repetition as new facts; in generated examples the reply gives the answer
+  away, so a model shown it reads the reply and not the message. A model
+  trained on real replies sets `reads_reply` in its manifest.
+- **With a memory manager the chat model has no memory write tool.**
+  `entity_memory_upsert` and `remember` are withdrawn from an agent whose
+  turns a manager reads, and its prompt says that what the user shares,
+  corrects or asks to forget is handled after the turn. Two writers filed
+  the same person under two records, and the chat model's writes passed
+  none of the manager's checks. The tools return when the manager is
+  removed or kept to consolidation (`MemoryRoutingConfig(manager=False)`).
+- **The extraction gate does not hide a message from the manager once the
+  user has memories.** The gate asks whether a message holds something
+  worth keeping; a request to forget, or a remark that disagrees with what
+  is stored, does not, and both are the manager's to act on. With no stored
+  memories the gate works as before.
+- **Event dates come from the user's words.** The model copies the time
+  words ("last Saturday") and `memorizz.memory_manager.resolve_when` works
+  out the date against the day of the turn, so "I did my first half marathon
+  last Saturday" said on 20 April 2026 is stored on 2026-04-18. An entity
+  fact keeps the words beside the date (`when_said`). Time words that are
+  not in the message are dropped and the event is stored undated.
+- **The playground shows an agent's decision model and memory manager.** The
+  *Agent* card on the Overview tab names both, with what the decision model
+  is asked and a link to what the manager wrote. Under a reply the page
+  lists each decision and the manager's result as they land (the gate and
+  the manager run after the reply), and a turn's *Agent activity* ends with
+  those steps: model, answer, time taken, and for the manager what became of
+  each operation (`RETAIN episodic · applied`). The trace stores those lines
+  as `decision_details`: names and outcomes, never a memory's text.
+- **Questions from the manager.** `ASK_USER` writes nothing and queues a
+  question: `agent.memory_questions()` and
+  `agent.answer_memory_question(id, content)`. The console counts open
+  questions on the bell and answers them on *Continual learning → Control
+  plane → Memory manager*, which also lists the manager's latest calls.
+- **Fine-tune a memory manager on the Fine-tuning page.** A new dataset kind
+  (`manager`) with examples written by code from 21 scenarios, an optional
+  teacher rewrite with a label check, examples added by hand, and an agent's
+  own logged calls once labelled. The trainer puts LoRA on LFM3 1.7B's
+  attention, convolution and feed-forward layers, trains on the reply only,
+  and has the model answer held-out examples before and after:
+  `ops_exact`, `content_f1`, `date_exact`, `schema_valid` and `json_valid`,
+  overall, per task and per scenario. The page shows live loss and
+  validation curves, the scores as a table and a bar per scenario, and a
+  form that asks any version for one turn's operations without writing.
+  On a 16 GB MacBook the defaults (batches of 2 over 8, gradient
+  checkpointing, the vocabulary-sized output computed on reply positions
+  only) keep a step near 6 GB; 163 examples trained in five minutes.
+- **A gate before a new manager is used.** `ft.swap("memory_manager", run)`
+  goes through `ft.manager_gate(run)`: with a manager in use, the new one
+  must be no more than 2 points of `ops_exact` worse on every fixed
+  held-out set both were scored on and at least as good on recent turns
+  from your agents; with no shared set the swap is refused unless forced.
+- **Every manager call is logged** (`memorizz.memory_manager.ManagerLog`):
+  the turn, the memories shown, the raw reply and the operations applied or
+  skipped. A corrected or confirmed call becomes a training example, a
+  quarter held back as the recent-turns set the gate reads.
+- **CLI:** `memorizz finetune manage`, `calls` and `gate`; `generate` takes
+  `--scenario`, `--rewrite` and `--seed`; `swap` and `swap-back` take
+  `memory_manager`.
+- **The agent form has a Memory manager picker** under *Model → Memory
+  models*: none, the fine-tuned manager in use, a version trained in this
+  store, or a model folder.
+
+### Changed
+
+- **The playground's inspector can be made wider.** Drag the divider
+  between the chat and the inspector, or focus it and use the arrow keys
+  (Shift for bigger steps, Home and End for the widest and narrowest, Enter
+  or a double-click for the usual width). The chat always keeps room for
+  itself, the width is remembered in the browser, and it gives way when the
+  window shrinks and comes back when it grows. With more room the Traces
+  tiles, the tool list and the conversation history lay out in more columns.
+- **The playground's Context tab shows what a request is made of.** One bar
+  splits the next request into system prompt, tools, memory and
+  conversation history, and each part below carries the bar's colour and
+  its tokens. Long instructions, tool descriptions and messages are cut to a
+  few lines with *Show all*; tools sit two across and the history takes its
+  own column when the inspector is wide. A past turn's captured request
+  uses the same layout, with a preview of each message beside its role.
+- **Picking a turn in the playground's Traces tab shows it in the chat.**
+  The chat scrolls to the turn's question, activity and answer and outlines
+  them for a moment. A turn of another conversation changes nothing in the
+  chat.
+- **A consolidation plan made on the Control plane page uses the agent's
+  memory manager** when it has one, as a scheduled pass does.
+- **`memory_types=[]` is a stateless agent.** A turn of such an agent reads
+  no conversation history, summaries or recalled memories, and nothing is
+  written after it; the provider still holds the agent's own record and its
+  traces. Before, the list only switched recall off: the thread was still
+  read and written, so the agent answered "you told me earlier". Switching a
+  memory on afterwards (`with_entity_memory(True)`, continual learning) ends
+  it. `memory_provider=False` stays the way to keep nothing at all.
+- **A read-only tool whose answers vary no longer switches the semantic
+  cache off.** With no `tool_min_similarity` the router offers its closest
+  tools on every turn, so an agent with web search skipped the cache lookup
+  on all of them (`nondeterministic_tool_candidate`). A turn that called
+  such a tool is still never written to the cache, so what is served is an
+  answer the model gave without it. A tool with side effects, or one that
+  needs approval, skips the lookup as before.
+- **A tool that raises is logged as a warning, not an error.** The model
+  gets the message as the tool's result; a tool saying no is not an
+  application failure.
+
+### Fixed
+
+- **The playground's Traces tab loads when it is the tab remembered from
+  last time.** It stayed on "Loading traces…" until the tab was clicked.
+- **Authored skills are stored on Oracle.** `MemAgent(authored_skills=[...])`
+  wrote them before the agent's own row existed, Oracle refused the insert
+  (`ORA-02291`), and the agent ran without its skill after one warning. A
+  refused skill is now kept and written when the agent is saved, by `save()`
+  or by the first turn's registration. `save()` raises when a skill still
+  cannot be stored.
+- **An embedding provider object can be handed to a store.**
+  `OracleConfig(embedding_provider=HuggingFaceEmbeddingProvider(...))` failed
+  with `AttributeError: get_provider_info`. A provider object is now wrapped
+  in an `EmbeddingManager` by the Oracle, MongoDB and file stores and by
+  `set_global_embedding_manager`, and every provider answers
+  `get_provider_info()`.
+- **`agent.set_persona(...)` puts back a persona that evolved.** The stored
+  agent kept the evolved version (same id, higher version), which the next
+  save took for a change made elsewhere and adopted again. `set_persona` now
+  replaces the persona on the stored record too.
+- **Registering the same tools again adds no rows.** `Toolbox.register_tool`
+  and `Toolbox.from_functions` gave every registration a new id, so each
+  process start added a full set of rows. The id now comes from the
+  function, the owning agent and the user. An unchanged function leaves its
+  row alone, which keeps what tool learning wrote to it and saves the model
+  call of a repeated `augment=True`; a changed signature or docstring
+  rewrites it.
+- **The same persona built again uses the row it has.** `store_persona`
+  reuses a stored row holding the identical definition at the same version,
+  where each start used to leave one more.
+- **`generate_summaries` says why it wrote nothing.** The returned list has a
+  `reason` ("2 messages, the newest 2 of each conversation kept as they are,
+  nothing left to summarise"), shown when the empty list is printed.
+- **A host can take each trace event once.** A long trace reaches the stream
+  callback in pieces of about 420 characters with the same `trace_id`, which
+  read as one event delivered many times. This is now documented, and
+  `set_stream_event_callback(callback, chunk_traces=False)` delivers each
+  trace whole.
+- **A local LFM3 model loads in a process that has loaded the `d1` decision
+  model.** `d1` registers the configuration class it ships for LFM3, after
+  which the Auto classes built LFM3 from it and failed with `'Lfm3Config'
+  object has no attribute 'rms_norm_eps'`. Local memory managers and both
+  language-model trainers now load transformers' own classes by name
+  (`memorizz.finetune.bases.load_causal_lm`).
+- **Steps taken after a reply no longer show as empty "Trace" blocks in the
+  playground.** A decision made once the reply was out (the extraction gate,
+  write dedupe) is stored as a record of its own, and a conversation read
+  back drew each one as a separate *Agent activity* block with one untitled
+  row. They are now part of their turn's block, with a title and the answer.
+
 ## 0.17.35 — 2026-12-14
 
 ### Added

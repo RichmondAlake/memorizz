@@ -161,6 +161,12 @@ class TaskTemplate:
     metrics: List[str] = field(default_factory=list)
 
 
+def _manager_spec() -> Dict[str, Any]:
+    from .manager import default_spec
+
+    return default_spec()
+
+
 TASKS: Dict[str, TaskTemplate] = {
     template.kind + "/" + template.task: template
     for template in [
@@ -205,6 +211,16 @@ TASKS: Dict[str, TaskTemplate] = {
             "Score (query, passage) pairs so the best evidence ranks first.",
             reranker_spec,
             ["mrr@10", "ndcg@10", "accuracy"],
+        ),
+        TaskTemplate(
+            "manager",
+            "memory_manager",
+            "Memory manager",
+            "Read a turn (or a list of memories) and write the memory "
+            "operations to carry out: keep, change, forget, ask, merge, "
+            "resolve or summarise.",
+            _manager_spec,
+            ["ops_exact", "content_f1", "date_exact", "schema_valid", "json_valid"],
         ),
     ]
 }

@@ -196,9 +196,9 @@ external origin, not the internal bind address.
 | List/read conversations | `memorizz_list_conversations`, `memorizz_get_conversation` | `memorizz:read` |
 | List fine-tuning datasets, tasks, base models and active trained models | `memorizz_list_finetune_datasets` | `memorizz:read`; over HTTP only the caller's own datasets |
 | Read a fine-tuning dataset, its examples and runs | `memorizz_get_finetune_dataset` | `memorizz:read` |
-| Create a dataset (decision, embedding or reranker task) | `memorizz_create_finetune_dataset` | `memorizz:write` |
+| Create a dataset (decision, embedding, reranker or memory manager task) | `memorizz_create_finetune_dataset` | `memorizz:write` |
 | Add labelled examples / accept or reject examples | `memorizz_add_finetune_examples`, `memorizz_review_finetune_examples` | `memorizz:write` |
-| Write synthetic examples with a teacher LLM, checked blind | `memorizz_generate_finetune_data` | `memorizz:execute` + `memorizz:write` |
+| Write synthetic examples with a teacher LLM, checked blind (a memory manager dataset: written by code from its scenarios, no teacher needed) | `memorizz_generate_finetune_data` | `memorizz:execute` + `memorizz:write` |
 | Start a local training run | `memorizz_start_finetune_run` | `memorizz:execute`; the server must allow training |
 | Follow a training run (status, metrics, events) | `memorizz_get_finetune_run` | `memorizz:read` |
 | Ask a trained decision model (e.g. route a memory) | `memorizz_finetune_decide` | `memorizz:read` |

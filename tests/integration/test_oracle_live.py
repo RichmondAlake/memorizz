@@ -231,3 +231,119 @@ def test_a_job_can_be_read_whichever_way_its_time_was_stored(provider):
     assert old.next_run_at.isoformat() == "2026-01-01T08:30:00+00:00"
     claimed = store.claim_due_jobs("worker", utcnow(), 5, 60)
     assert old_id in [job.job_id for job in claimed]
+
+
+def _tagged_rows(table: str, where: str = "name LIKE :tag") -> int:
+    with oracledb.connect(
+        user=settings["USER"], password=settings["PASSWORD"], dsn=settings["DSN"]
+    ) as connection:
+        cursor = connection.cursor()
+        cursor.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE {where}", {"tag": f"{TAG}%"}
+        )
+        return int(cursor.fetchone()[0])
+
+
+def _delete_tagged(table: str, where: str = "name LIKE :tag") -> None:
+    with oracledb.connect(
+        user=settings["USER"], password=settings["PASSWORD"], dsn=settings["DSN"]
+    ) as connection:
+        connection.cursor().execute(
+            f"DELETE FROM {table} WHERE {where}", {"tag": f"{TAG}%"}
+        )
+        connection.commit()
+
+
+def test_an_authored_skill_is_stored_once_the_agent_has_a_row(provider, monkeypatch):
+    """A skill row points at its agent's row (fk_skillbox_agent), which a new
+    agent does not have yet: the skill waits for the save."""
+    from memorizz.memagent import MemAgent
+
+    monkeypatch.setattr(
+        "memorizz.long_term.procedural.skillbox.skill.get_embedding",
+        lambda text, **kwargs: [0.1] * _dimensions(),
+    )
+    agent = MemAgent(
+        name=TAG,
+        llm_config={"provider": "ollama", "model": "qwen2.5:7b"},
+        memory_provider=provider,
+        auto_register=False,
+        authored_skills=[
+            {
+                "name": f"{TAG}-refund-check",
+                "description": "Check a refund request",
+                "content": "Ask for the order number first.",
+            }
+        ],
+    )
+    try:
+        assert len(agent._pending_authored_skills) == 1
+        assert _tagged_rows("skillbox") == 0
+
+        agent.save()
+
+        assert agent._pending_authored_skills == []
+        assert _tagged_rows("skillbox") == 1
+    finally:
+        provider.delete_memagent(agent.agent_id)
+        _delete_tagged("skillbox")
+
+
+def test_an_embedding_provider_object_is_accepted(monkeypatch):
+    import memorizz.embeddings as embeddings
+    from memorizz.embeddings import BaseEmbeddingProvider, EmbeddingManager
+    from memorizz.memory_provider.oracle.provider import OracleConfig, OracleProvider
+
+    size = _dimensions()
+
+    class Stub(BaseEmbeddingProvider):
+        def get_embedding(self, text, **kwargs):
+            return [0.1] * size
+
+        def get_dimensions(self):
+            return size
+
+        def get_default_model(self):
+            return "stub"
+
+    monkeypatch.setattr(
+        embeddings, "_global_embedding_manager", embeddings._global_embedding_manager
+    )
+    store = OracleProvider(
+        OracleConfig(
+            user=settings["USER"],
+            password=settings["PASSWORD"],
+            dsn=settings["DSN"],
+            lazy_vector_indexes=True,
+            in_database_embedding=False,
+            embedding_provider=Stub(),
+        )
+    )
+    try:
+        assert isinstance(store._embedding_provider, EmbeddingManager)
+        assert store._embedding_provider.get_provider_info()["dimensions"] == size
+    finally:
+        store.close()
+
+
+def lookup_fare(city: str) -> str:
+    """Look up the fare to a city."""
+    return city
+
+
+def test_tools_and_personas_registered_again_add_no_rows(provider):
+    from memorizz.long_term.procedural.toolbox import Toolbox
+    from memorizz.long_term.semantic.persona.persona import Persona
+
+    try:
+        for _ in range(3):
+            Toolbox.from_functions(
+                [lookup_fare], memory_provider=provider, user_id=f"{TAG}-user"
+            )
+            Persona(name=f"{TAG} twice", goals="Help.").store_persona(provider)
+
+        assert _tagged_rows("toolbox", "user_id LIKE :tag") == 1
+        assert _tagged_rows("personas") == 1
+    finally:
+        _delete_tagged("toolbox", "user_id LIKE :tag")
+        _delete_tagged("personas")

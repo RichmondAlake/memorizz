@@ -1445,8 +1445,8 @@ class OracleProvider(
         else:
             from ...embeddings import set_global_embedding_manager
 
-            set_global_embedding_manager(config.embedding_provider)
-            return config.embedding_provider
+            # A provider object comes back wrapped in a manager.
+            return set_global_embedding_manager(config.embedding_provider)
 
     @classmethod
     def _safe_int_from_env(cls, value: Optional[str]) -> Optional[int]:

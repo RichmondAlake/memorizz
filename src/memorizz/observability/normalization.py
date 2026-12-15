@@ -104,6 +104,7 @@ TRACE_METADATA_FIELDS = (
         "decision_count",
         "decision_answer",
         "decision_answers",
+        "decision_details",
         "decision_background",
         "memory_history_count",
         "memory_candidate_count",

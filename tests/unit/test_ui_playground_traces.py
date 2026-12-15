@@ -211,6 +211,67 @@ def test_playground_html_renders_traces_side_tab(client_and_agent):
     assert "playground-traces.js" in html
 
 
+def test_a_turn_picked_in_the_traces_tab_is_shown_in_the_chat(client_and_agent):
+    client, agent, _ = client_and_agent
+    html = client.get(f"/agents/{agent.agent_id}/playground").text
+    # The chat marks each message with its turn and offers the way to it.
+    assert "function pgMarkTurn(" in html
+    assert "window.pgShowTurnInChat = function(turn)" in html
+    assert "pgMarkTurn(traceMessage, turnIds)" in html
+    assert "pgMarkTurn(streamMessage.container, pgLiveTurn)" in html
+    script = (
+        Path(state.__file__).parent / "static" / "js" / "playground-traces.js"
+    ).read_text()
+    click = script[script.index("btn.title = 'Show this turn here and in the chat';") :]
+    assert "window.pgShowTurnInChat(turn)" in click[: click.index("turnsEl.append")]
+    # The tab loads when it is the one showing as the page opens.
+    assert "if (isTabVisible()) refresh({ selectLatest: true });" in script
+
+
+def test_the_inspector_has_a_divider_to_drag(client_and_agent):
+    client, agent, _ = client_and_agent
+    html = client.get(f"/agents/{agent.agent_id}/playground").text
+    assert 'id="pg-inspector-resizer" role="separator"' in html
+    assert 'aria-orientation="vertical"' in html
+    assert "function initInspectorResize()" in html
+    assert "inspectorWidth" in html
+    css = (
+        Path(state.__file__).parent / "static" / "css" / "playground.css"
+    ).read_text()
+    # The asked-for width gives way so the chat keeps its minimum.
+    assert (
+        "--inspector-w: clamp(300px, var(--inspector-pref), "
+        "calc(100% - var(--rail-space) - var(--chat-min)));"
+    ) in css
+    assert "width: clamp(min(300px, 92vw), var(--inspector-pref), 92vw);" in css
+
+
+def test_the_context_tab_shows_what_the_request_is_made_of(client_and_agent):
+    client, agent, _ = client_and_agent
+    html = client.get(f"/agents/{agent.agent_id}/playground").text
+    panel = html[
+        html.index('id="pg-panel-context"') : html.index('id="pg-panel-memory"')
+    ]
+    for part in ("system", "tools", "memory", "history"):
+        assert f'class="pg-ctx-seg" data-part="{part}"' in panel
+        assert f'data-ctx-tokens="{part}"' in panel
+    # The parts the scripts write to are still there.
+    for hook in (
+        "data-context-navigator",
+        "data-context-previous",
+        "data-context-next",
+        "data-context-position",
+        "data-context-heading",
+        "data-context-snapshot",
+        "data-context-preview",
+        'id="context-window-count"',
+        'id="context-conversation-container"',
+        'id="full-system-prompt-details"',
+    ):
+        assert hook in panel
+    assert "function pgRenderContextBudget(budget)" in html
+
+
 def test_playground_compact_traces_thread_and_agent_scopes(client_and_agent):
     client, agent, _ = client_and_agent
     url = f"/api/agents/{agent.agent_id}/playground/traces"

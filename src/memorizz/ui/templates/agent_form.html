@@ -175,7 +175,7 @@
             </div>
             {{ routing_fields('form-group', 'routing') }}
             {% set memory_models = builder_context.memory_models if builder_context is defined and builder_context and builder_context.memory_models else {} %}
-            <details class="builder-subsection" id="memory-models" {% if background_model|default('') or reranker|default('') or memory_routing|default('') or decision_model|default('') %}open{% endif %}>
+            <details class="builder-subsection" id="memory-models" {% if background_model|default('') or reranker|default('') or memory_routing|default('') or decision_model|default('') or memory_manager|default('') %}open{% endif %}>
                 <summary>Memory models<span class="builder-subsection-desc">The background model, the reranker, the memory router and the decision model</span></summary>
                 <div class="section-body">
                     <input type="hidden" name="memory_models_form" value="1">
@@ -264,6 +264,36 @@
                             <p class="form-hint">Each switch adds a request where it runs: one per turn before reading or recalling, one per close cached answer or stored note compared. Tool selection offers only the tool it picks. The consolidation check runs when memory consolidation does (Memory upkeep); the cached-answer check needs the semantic cache.</p>
                         </div>
                     </div>
+                    <div class="form-grid" id="memory-manager">
+                        <div class="form-group">
+                            <label for="memory_manager">Memory manager</label>
+                            <select id="memory_manager" name="memory_manager">
+                                {% for group in memory_models.get('memory_manager', []) %}
+                                {% if group.label %}<optgroup label="{{ group.label }}">{% endif %}
+                                {% for option in group.options %}
+                                <option value="{{ option.value }}" {% if option.value == (memory_manager|default('')) %}selected{% endif %}>{{ option.label }}</option>
+                                {% endfor %}
+                                {% if group.label %}</optgroup>{% endif %}
+                                {% endfor %}
+                            </select>
+                            <p class="form-hint">A small language model, fine-tuned to write this agent's memory operations after each turn: store a fact or an event, change one, forget one, or ask you when a message disagrees with what is stored. It takes the place of the background model's fact extraction, here and in memory consolidation. If it cannot run or its reply is not valid, the background model does the work. <a href="/fine-tuning">Train one on the Fine-tuning page</a>.</p>
+                        </div>
+                        <div class="form-group" id="memory-manager-folder-row" {% if memory_manager|default('') != 'folder' %}hidden{% endif %}>
+                            <label for="memory_manager_folder">Model folder</label>
+                            <input type="text" id="memory_manager_folder" name="memory_manager_folder" value="{{ memory_manager_folder|default('') }}" placeholder="~/models/memory-manager" spellcheck="false" autocomplete="off">
+                            <p class="form-hint">A folder with the merged model (<code>config.json</code>, the weights and the tokenizer), as the Fine-tuning page or a notebook saves it. It loads on this machine with torch and transformers, about 3.5 GB for LFM3 1.7B, the first time the agent writes a memory.</p>
+                        </div>
+                    </div>
+                    <script>
+                    (function () {
+                        const pick = document.getElementById('memory_manager');
+                        const row = document.getElementById('memory-manager-folder-row');
+                        if (!pick || !row) return;
+                        const show = () => { row.hidden = pick.value !== 'folder'; };
+                        pick.addEventListener('change', show);
+                        show();
+                    })();
+                    </script>
                 </div>
             </details>
             <details class="builder-subsection" id="advanced-llm" {% if llm_config_json and llm_config_json|trim not in ('', '{}') %}open{% endif %}>

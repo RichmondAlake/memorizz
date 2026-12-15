@@ -18,11 +18,12 @@ def new_id() -> str:
 
 
 class ModelKind(str, Enum):
-    """The three kinds of model MemoRizz fine-tunes."""
+    """The kinds of model MemoRizz fine-tunes."""
 
     DECISION = "decision"  # System One: state + typed questions -> probabilities
     EMBEDDING = "embedding"  # bi-encoder for retrieval
     RERANKER = "reranker"  # cross-encoder: (query, passage) -> relevance
+    MANAGER = "manager"  # small LM: a turn or a list of memories -> operations
 
 
 class ExampleStatus(str, Enum):
@@ -80,6 +81,8 @@ class Example:
                {"noul": bool|float} | {"level": int}}
     embedding: input {"query", "positive", "negatives": [...]}, label {}
     reranker:  input {"query", "passage"}, label {"relevant": 0..1}
+    manager:   input {"task": "turn"|"consolidate", "today", "memories",
+               "user", "assistant"}, label {"operations": [...]}
     """
 
     dataset_id: str

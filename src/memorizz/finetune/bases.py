@@ -81,7 +81,7 @@ BASE_MODELS: List[BaseModel] = [
         "Qwen/Qwen3-0.6B",
         "Qwen3 0.6B (small LM)",
         "qwen3",
-        ("decision",),
+        ("decision", "manager"),
         "lm",
         "0.6B",
         1.5,
@@ -92,14 +92,16 @@ BASE_MODELS: List[BaseModel] = [
         "LiquidAI/LFM3-1.7B",
         "Liquid LFM3 1.7B (small LM)",
         "lfm3",
-        ("decision",),
+        ("decision", "manager"),
         "lm",
         "1.7B",
         3.4,
-        "Liquid's LFM3, read the same way as Qwen3 0.6B: lettered options, "
-        "its reasoning switched off, LoRA on every linear layer. About three "
-        "times the parameters. Needs transformers 5.23 or later; LFM Open "
-        "License v1.0 (free under $10M annual revenue).",
+        "Liquid's LFM3. As a decision model it reads lettered options like "
+        "Qwen3 0.6B; as a memory manager it writes memory operations as JSON "
+        "(LoRA on its attention, convolution and feed-forward layers). Its "
+        "reasoning is switched off for both. Needs transformers 5.23 or "
+        "later; LFM Open License v1.0 (free under $10M annual revenue).",
+        ("manager",),
     ),
     BaseModel(
         "cross-encoder/ms-marco-MiniLM-L6-v2",
@@ -159,6 +161,8 @@ def resolve_base(model_id: str, kind: str) -> BaseModel:
         family, backbone = "embeddinggemma", "embedding"
     elif "qwen3-embedding" in name or "jevembed" in name:
         family, backbone = "qwen3-embedding", "embedding"
+    elif kind == "manager":  # always a small LM, whatever it is called
+        family, backbone = ("lfm3" if "lfm3" in name else "qwen3"), "lm"
     elif (
         kind == "decision"
         and any(t in name for t in ("qwen3", "gemma", "llama", "smol", "lfm"))
@@ -172,6 +176,47 @@ def resolve_base(model_id: str, kind: str) -> BaseModel:
 
 #: The oldest transformers release that can load a family of base model.
 MIN_TRANSFORMERS = {"lfm3": (5, 23)}
+
+
+def load_causal_lm(source: str, **kwargs: Any) -> Any:
+    """``AutoModelForCausalLM.from_pretrained``, with transformers' own
+    classes for the checkpoint's model type named outright.
+
+    A model that runs its own code may register its classes over
+    transformers' for a model type. Liquid's ``d1`` does: it registers the
+    ``Lfm3Config`` it ships for ``"lfm3"``. From then on, in that process,
+    the Auto classes build transformers' LFM3 model from d1's config, which
+    lacks a field the model reads, and an LFM3 checkpoint no longer loads
+    (``'Lfm3Config' object has no attribute 'rms_norm_eps'``). An agent with
+    the d1 decision model and an LFM3 memory manager has both in one
+    process, so the built-in classes are looked up by name, not through the
+    registry."""
+    import transformers
+    from transformers import AutoModelForCausalLM
+
+    try:
+        from transformers import configuration_utils
+        from transformers.models.auto.configuration_auto import CONFIG_MAPPING_NAMES
+        from transformers.models.auto.modeling_auto import (
+            MODEL_FOR_CAUSAL_LM_MAPPING_NAMES,
+        )
+
+        base = getattr(configuration_utils, "PreTrainedConfig", None) or getattr(
+            configuration_utils, "PretrainedConfig"
+        )
+        model_type = base.get_config_dict(source)[0].get("model_type")
+        config_name = CONFIG_MAPPING_NAMES[model_type]
+        model_name = MODEL_FOR_CAUSAL_LM_MAPPING_NAMES[model_type]
+        if not isinstance(config_name, str) or not isinstance(model_name, str):
+            raise KeyError(model_type)
+        config_class = getattr(transformers, config_name)
+        model_class = getattr(transformers, model_name)
+    except Exception:
+        # Not one of transformers' own architectures (or a release laid out
+        # differently): the Auto class is the only way in.
+        return AutoModelForCausalLM.from_pretrained(source, **kwargs)
+    config = config_class.from_pretrained(source)
+    return model_class.from_pretrained(source, config=config, **kwargs)
 
 
 def load_problem(model_id: str) -> Optional[str]:
@@ -291,6 +336,10 @@ def lm_messages(
 
 def describe_format(base: BaseModel, kind: str, spec: Dict[str, Any]) -> Dict[str, Any]:
     """How this base model will see one example, for the format preview."""
+    if kind == "manager":
+        from .manager import describe
+
+        return describe()
     if kind == "decision" and base.backbone == "lm":
         return {
             "style": "small-LM letter readout (pplx-decider / Unsloth decision format)",
@@ -325,6 +374,7 @@ __all__ = [
     "embed_document",
     "embed_query",
     "lm_messages",
+    "load_causal_lm",
     "load_problem",
     "render_state",
     "resolve_base",

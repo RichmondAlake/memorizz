@@ -36,7 +36,7 @@
     next.disabled = loadingOlder || index >= turns.length;
     position.textContent =
       index === turns.length
-        ? "Current context · estimate"
+        ? "Next request"
         : `Turn ${index + 1} of ${turns.length}`;
   }
   function element(tag, text, className) {
@@ -45,18 +45,94 @@
     if (className) node.className = className;
     return node;
   }
+  function note(text) {
+    return element("p", text, "pg-ctx-note");
+  }
+  function when(value) {
+    const date = new Date(value);
+    if (!value || isNaN(date.getTime())) return String(value || "");
+    return date.toLocaleString([], {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  }
+  // The part of the request a message belongs to, by its role.
+  function partOf(role) {
+    if (role === "system" || role === "developer") return "system";
+    if (role === "tool") return "tools";
+    return "history";
+  }
+  function part(name, title, hint) {
+    const details = document.createElement("details");
+    details.className = "pg-ctx-part";
+    details.dataset.part = name;
+    const summary = document.createElement("summary");
+    const key = element("span", "", "pg-ctx-key");
+    key.setAttribute("aria-hidden", "true");
+    const label = element("span", title + " ", "pg-ctx-part-name");
+    if (hint) label.appendChild(element("span", hint, "pg-ctx-part-count"));
+    summary.append(key, label);
+    details.appendChild(summary);
+    const inner = element("div", "", "pg-ctx-part-body");
+    details.appendChild(inner);
+    return { details, inner };
+  }
+  function budget(snapshot, delta) {
+    const tokens = Number(snapshot.estimated_tokens) || 0,
+      windowTokens = Number(snapshot.window_tokens) || 0;
+    const section = element("section", "", "pg-ctx-budget");
+    const top = element("div", "", "pg-ctx-budget-top");
+    const total = element("p", "", "pg-ctx-budget-total");
+    total.append(element("strong", tokens.toLocaleString()), " tokens");
+    top.appendChild(total);
+    if (windowTokens > 0) {
+      const used = (tokens * 100) / windowTokens;
+      top.appendChild(
+        element(
+          "p",
+          `${used > 0 && used < 1 ? "Under 1%" : Math.round(used) + "%"} of the ${windowTokens.toLocaleString()} token window`,
+          "pg-ctx-budget-window",
+        ),
+      );
+      const bar = element("div", "", "pg-ctx-bar pg-ctx-bar--window");
+      bar.setAttribute("aria-hidden", "true");
+      const fill = element("span", "", "pg-ctx-seg");
+      fill.dataset.part = "sent";
+      fill.style.width = Math.min(100, used) + "%";
+      bar.appendChild(fill);
+      section.append(top, bar);
+    } else section.appendChild(top);
+    const facts = [
+      `${snapshot.model || "Model"}, ${when(snapshot.timestamp)}`,
+      `${snapshot.tool_count} tool${Number(snapshot.tool_count) === 1 ? "" : "s"}`,
+    ];
+    if (delta !== null)
+      facts.push(
+        `${delta >= 0 ? "+" : "−"}${Math.abs(delta).toLocaleString()} tokens since the turn before`,
+      );
+    section.appendChild(note(facts.join(" · ")));
+    section.appendChild(
+      note(
+        "An estimate of the request as captured: after prompt fitting, before the provider reshapes it.",
+      ),
+    );
+    return section;
+  }
   function showPreview() {
     ++detailSequence;
     preview.hidden = false;
     body.hidden = true;
-    heading.textContent = "Current context · estimate";
+    heading.textContent = "Estimate";
     count.textContent = previewCount;
     controls();
   }
   async function showCall(snapshotId) {
     const request = ++detailSequence,
       activeMemory = memory;
-    body.replaceChildren(element("p", "Loading captured request…"));
+    body.replaceChildren(note("Loading the captured request…"));
     count.textContent = "";
     try {
       const response = await fetch(
@@ -73,13 +149,13 @@
       body.replaceChildren();
       const calls = turns[index]?.calls || [];
       if (calls.length > 1) {
-        const label = element("label", "Model request "),
+        const label = element("label", "Model request ", "pg-ctx-call"),
           select = document.createElement("select");
         select.setAttribute("aria-label", "Model request in this turn");
         calls.forEach((call, i) => {
           const option = element(
             "option",
-            `Call ${i + 1} · ${call.stage || "model"}`,
+            `${i + 1} of ${calls.length}, ${call.stage || "model"}`,
           );
           option.value = call.record_id;
           option.selected = call.record_id === snapshotId;
@@ -97,76 +173,46 @@
       const delta = previous
         ? Number(snapshot.estimated_tokens) - Number(previous.estimated_tokens)
         : null;
-      body.appendChild(
-        element(
-          "p",
-          `${Number(snapshot.estimated_tokens).toLocaleString()} estimated tokens · ${snapshot.tool_count} tools · ${snapshot.window_tokens || "unknown"} token window${delta !== null ? " · " + (delta >= 0 ? "+" : "") + delta + " since the previous captured turn" : ""}.`,
-          "pg-panel-intro",
-        ),
-      );
-      body.appendChild(
-        element(
-          "p",
-          `${snapshot.model || "Model"} · ${snapshot.timestamp || ""}. Captured after prompt fitting, before provider-specific transformations.`,
-          "pg-panel-intro",
-        ),
-      );
+      body.appendChild(budget(snapshot, delta));
       if (payload.content_mode === "metadata") {
         body.appendChild(
-          element("p", "Request content is hidden by the trace access policy."),
+          note("The trace access policy hides what this request said."),
         );
         return;
       }
+      const list = element("div", "", "pg-ctx-parts");
       (snapshot.messages || []).forEach((message, i) => {
-        const details = document.createElement("details");
-        details.className = "context-block context-block-collapsible";
-        details.appendChild(
-          element(
-            "summary",
-            `${i + 1}. ${message.role || "unknown"}`,
-            "context-block-title",
-          ),
+        const role = String(message.role || "unknown");
+        const text =
+          typeof message.content === "string"
+            ? message.content
+            : JSON.stringify(message, null, 2);
+        const row = part(
+          partOf(role),
+          `${i + 1}. ${role}`,
+          text.replace(/\s+/g, " ").trim().slice(0, 160),
         );
-        details.appendChild(
-          element(
-            "pre",
-            typeof message.content === "string"
-              ? message.content
-              : JSON.stringify(message, null, 2),
-            "context-log-text",
-          ),
-        );
+        row.inner.appendChild(element("pre", text, "pg-ctx-pre"));
         if (message.tool_calls)
-          details.appendChild(
+          row.inner.appendChild(
             element(
               "pre",
               JSON.stringify(message.tool_calls, null, 2),
-              "context-log-text",
+              "pg-ctx-pre",
             ),
           );
-        body.appendChild(details);
+        list.appendChild(row.details);
       });
-      const tools = document.createElement("details");
-      tools.className = "context-block context-block-collapsible";
-      tools.appendChild(
-        element(
-          "summary",
-          `Tools sent (${snapshot.tool_count})`,
-          "context-block-title",
-        ),
+      const tools = part("tools", "Tools sent", String(snapshot.tool_count));
+      tools.inner.appendChild(
+        element("pre", JSON.stringify(snapshot.tools || [], null, 2), "pg-ctx-pre"),
       );
-      tools.appendChild(
-        element(
-          "pre",
-          JSON.stringify(snapshot.tools || [], null, 2),
-          "context-log-text",
-        ),
-      );
-      body.appendChild(tools);
+      list.appendChild(tools.details);
+      body.appendChild(list);
     } catch (error) {
       if (request === detailSequence)
         body.replaceChildren(
-          element("p", "Could not load captured request: " + error.message),
+          note("The captured request did not load: " + error.message),
         );
     }
   }
@@ -182,9 +228,7 @@
     const turn = turns[index];
     if (!turn.calls.length && olderCursors.snapshots && !loadingOlder) {
       ++detailSequence;
-      body.replaceChildren(
-        element("p", "Loading this turn’s captured requests…"),
-      );
+      body.replaceChildren(note("Loading this turn’s captured requests…"));
       ensureTurnRequest(turn.turn_id);
       return;
     }
@@ -193,10 +237,7 @@
       count.textContent =
         turn.status === "no_model_request" ? "0 requests" : "Unavailable";
       body.replaceChildren(
-        element(
-          "p",
-          turn.reason || "No captured request is available for this turn.",
-        ),
+        note(turn.reason || "No captured request is available for this turn."),
       );
       return;
     }
@@ -374,11 +415,10 @@
             ++detailSequence;
             preview.hidden = true;
             body.hidden = false;
-            heading.textContent = "Requested turn context";
+            heading.textContent = "Requested turn";
             body.replaceChildren(
-              element(
-                "p",
-                "No captured request is available for this turn in this scope. Use the arrows to inspect other turns.",
+              note(
+                "No captured request is available for this turn in this scope. Use the arrows to look at other turns.",
               ),
             );
             index = turns.length;

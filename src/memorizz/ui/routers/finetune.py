@@ -114,6 +114,31 @@ async def model_registry():
     return await _run(_ft().registry)
 
 
+def _manager_contract() -> Dict[str, Any]:
+    """What a memory manager reads and may write (shown on the page)."""
+    from ... import memory_manager as mm
+    from ...finetune import FineTuning
+    from ...finetune.training.manager_lm import LFM3_TARGETS, defaults_for
+
+    defaults = defaults_for(FineTuning.environment().get("device"))
+
+    return {
+        "schema": mm.SCHEMA,
+        "layout": mm.LAYOUT,
+        "turn_system": mm.TURN_SYSTEM,
+        "consolidate_system": mm.CONSOLIDATE_SYSTEM,
+        "turn_ops": list(mm.TURN_OPS),
+        "consolidate_ops": list(mm.CONSOLIDATE_OPS),
+        "needs": {op: list(fields) for op, fields in mm.NEEDS.items()},
+        "generation": dict(mm.GENERATION),
+        "neutral_reply": mm.NEUTRAL_REPLY,
+        "defaults": {
+            k: v for k, v in defaults.items() if isinstance(v, (int, float, str, bool))
+        },
+        "lfm3_targets": list(LFM3_TARGETS),
+    }
+
+
 @router.get("/api/finetune/overview")
 async def overview():
     from ...finetune import FineTuning
@@ -129,6 +154,8 @@ async def overview():
         "datasets": datasets,
         "active": active,
         "teacher": default_teacher(),
+        "manager_scenarios": FineTuning.manager_scenarios(),
+        "manager_contract": _manager_contract(),
         "jev_available": bool(os.environ.get("TYPESAFE_API_KEY")),
         "provider_type": _state.get("provider_type") or "",
         "read_only": ui_read_only() or _state.get("read_only", False),
@@ -264,6 +291,12 @@ class GenerateIn(BaseModel):
     topic: str = ""
     from_memory: bool = False
     labels: Optional[List[str]] = None
+    # Memory manager datasets: the scenarios to write (default all), whether
+    # a teacher rewrites the messages and checks the rewritten labels.
+    scenarios: Optional[List[str]] = None
+    rewrite: bool = False
+    verify: bool = True
+    seed: Optional[int] = None
 
 
 def _spec(value: Optional[str]) -> Optional[Dict[str, str]]:
@@ -278,8 +311,8 @@ def _spec(value: Optional[str]) -> Optional[Dict[str, str]]:
 @router.post("/api/finetune/datasets/{dataset_id}/generate")
 async def generate(dataset_id: str, body: GenerateIn):
     ft = _ft(write=True)
-    if not 1 <= body.count <= 2000:
-        raise HTTPException(400, "count must be 1-2000")
+    if not 1 <= body.count <= 5000:
+        raise HTTPException(400, "count must be 1-5000")
     teacher, verifier = _spec(body.teacher), _spec(body.verifier)
     return _start_job(
         dataset_id,
@@ -293,6 +326,10 @@ async def generate(dataset_id: str, body: GenerateIn):
             from_memory=body.from_memory,
             labels=body.labels or None,
             progress=progress,
+            scenarios=body.scenarios or None,
+            rewrite=body.rewrite,
+            verify=body.verify,
+            seed=body.seed,
         ),
     )
 
@@ -565,6 +602,8 @@ class SwapIn(BaseModel):
     run_id: str
     # Embeddings: the vector size to store (from the run's embedding plan).
     dimensions: Optional[int] = None
+    # Memory managers: put it in although the scores do not clear the gate.
+    force: bool = False
 
 
 def _job_progress(progress):
@@ -581,6 +620,7 @@ async def swap(card: str, body: SwapIn):
             body.run_id,
             progress=_job_progress(progress),
             dimensions=body.dimensions,
+            force=body.force,
         ),
     )
 
@@ -626,6 +666,81 @@ async def compare(card: str, body: SwapIn):
     reranking) the model in use now on the run's test examples."""
     ft = _ft(write=True)
     return _start_job("", lambda progress: ft.compare(body.run_id, progress=progress))
+
+
+# -- memory managers -----------------------------------------------------------
+
+
+class ManagerTryIn(BaseModel):
+    run_id: Optional[str] = None
+    model: Optional[str] = None  # a model folder; neither: the manager in use
+    task: str = "turn"
+    user: str = ""
+    assistant: str = ""
+    memories: List[Dict[str, Any]] = []
+    today: Optional[str] = None
+
+
+@router.post("/api/finetune/manager/try")
+async def manager_try(body: ManagerTryIn):
+    """One turn (or consolidation pass) through a memory manager. Nothing is
+    written: the reply shows what would be applied and what would be skipped."""
+    if body.model and not os.path.isdir(os.path.expanduser(body.model)):
+        raise HTTPException(400, f"No model folder at {body.model}")
+    return await _run(
+        _ft().manager_try,
+        run_id=body.run_id or None,
+        model=os.path.expanduser(body.model) if body.model else None,
+        task=body.task,
+        user=body.user,
+        assistant=body.assistant,
+        memories=body.memories,
+        today=body.today or None,
+    )
+
+
+@router.get("/api/finetune/manager/calls")
+async def manager_calls(
+    agent_id: str = "", task: str = "", only: str = "", limit: int = 100
+):
+    """What memory managers did in use, newest first."""
+    return await _run(
+        _ft().manager_calls,
+        agent_id=agent_id or None,
+        task=task or None,
+        only=only or None,
+        limit=limit,
+    )
+
+
+class CallLabelIn(BaseModel):
+    # What the manager should have written; left out, the call is confirmed
+    # as it stood.
+    operations: Optional[List[Dict[str, Any]]] = None
+    note: str = ""
+
+
+@router.post("/api/finetune/manager/calls/{call_id}/label")
+async def manager_label_call(call_id: str, body: CallLabelIn):
+    return await _run(
+        _ft(write=True).manager_label_call,
+        call_id,
+        operations=body.operations,
+        by=current_principal.get().principal_id or "",
+        note=body.note,
+    )
+
+
+@router.post("/api/finetune/datasets/{dataset_id}/import-calls")
+async def import_manager_calls(dataset_id: str):
+    """Add the labelled calls that are not in the dataset yet."""
+    return await _run(_ft(write=True).import_manager_calls, dataset_id)
+
+
+@router.get("/api/finetune/runs/{run_id}/gate")
+async def manager_gate(run_id: str):
+    """May this memory manager replace the one in use?"""
+    return await _run(_ft().manager_gate, run_id)
 
 
 __all__ = ["router"]

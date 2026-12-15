@@ -37,7 +37,7 @@
     return data;
   };
   const pct = (v) => (v === null || v === undefined ? "–" : `${(v * 100).toFixed(1)}%`);
-  const METRIC = { accuracy: "right answers", "ndcg@10": "right memory near the top (nDCG@10)" };
+  const METRIC = { accuracy: "right answers", "ndcg@10": "right memory near the top (nDCG@10)", ops_exact: "right operations on the right memories" };
   const when = (iso) => {
     if (!iso) return "–";
     const d = new Date(iso);

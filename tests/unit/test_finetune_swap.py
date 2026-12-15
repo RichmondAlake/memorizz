@@ -747,7 +747,7 @@ def test_cards_compare_with_the_model_in_use_and_say_if_it_helped(ft, tmp_path):
     )
     assert "e-old" not in {e["eval_id"] for e in ft.evaluations()}
     cards = {c["use"]: c for c in ft.overview()}
-    assert set(cards) == {"memory_routing", "embedding", "reranking"}
+    assert set(cards) == {"memory_routing", "embedding", "reranking", "memory_manager"}
     routing_card = cards["memory_routing"]["candidate"]
     assert routing_card["better"] and routing_card["gain_points"] == 75.0
     assert routing_card["compared_with"] == "the untrained base model"

@@ -430,6 +430,8 @@ class Persona:
         Captures the provider-assigned id into ``_storage_id`` so subsequent
         :meth:`update` calls can target it via ``update_by_id``.
         """
+        if not self._storage_id and self._adopt_identical_row(provider):
+            return self._storage_id
         logger.info(
             "Storing persona %r into %s collection",
             self.name,
@@ -440,6 +442,59 @@ class Persona:
         if storage_id is not None:
             self._storage_id = str(storage_id)
         return self._storage_id or self.persona_id
+
+    #: What makes two personas the same definition.
+    _DEFINITION_FIELDS = (
+        "name",
+        "role",
+        "goals",
+        "background",
+        "guardrails",
+        "standing_rules",
+        "version",
+    )
+
+    def _adopt_identical_row(self, provider: MemoryProvider) -> bool:
+        """Use the stored row that already holds this exact persona.
+
+        A script builds its persona again on every start, each time with a new
+        id; without this the store gains a row per start. Only an identical
+        definition at the same version is reused, so an evolved persona and a
+        reworded one keep rows of their own.
+        """
+        try:
+            rows = provider.list_all(memory_store_type=MemoryType.PERSONAS) or []
+        except Exception:
+            return False
+        mine = self.to_dict()
+
+        def value(record: Dict[str, Any], name: str) -> Any:
+            found = record.get(name)
+            if name == "role" and found is None:
+                found = record.get("role_type")  # Oracle's column name
+            if name == "version":
+                return int(found or 1)
+            return found or None
+
+        def same(row: Any) -> bool:
+            return isinstance(row, dict) and all(
+                value(row, name) == value(mine, name)
+                for name in self._DEFINITION_FIELDS
+            )
+
+        for row in rows:
+            if not same(row):
+                continue
+            storage_id = row.get("_id") or row.get("id") or row.get("persona_id")
+            if not storage_id:
+                continue
+            # MongoDB keeps no persona_id on the row: its own id is the key.
+            if row.get("persona_id"):
+                self.persona_id = str(row["persona_id"])
+            self._storage_id = str(storage_id)
+            self.created_at = row.get("created_at") or self.created_at
+            return True
+        return False
 
     @staticmethod
     def retrieve_persona(

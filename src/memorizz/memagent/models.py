@@ -70,6 +70,9 @@ class MemAgentModel(BaseModel):
     # The decision model features switched on with True ask
     # (DecisionModelConfig); None: those features use "auto".
     decision_model: Optional[Dict[str, Any]] = None
+    # The memory manager that writes memory operations after each turn and
+    # in consolidation (MemoryManagerConfig); None: the background model.
+    memory_manager: Optional[Dict[str, Any]] = None
     # Which record entity facts about the user land on (EntityPolicy); None
     # is the default (records found by name).
     entity_policy: Optional[Dict[str, Any]] = None

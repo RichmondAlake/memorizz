@@ -72,6 +72,24 @@ def normalize_history_item(item: Any) -> Optional[Dict[str, str]]:
     return {"role": role, "content": text}
 
 
+class SummaryIds(list):
+    """The ids of the summaries a call wrote, with why there are none.
+
+    A plain list in every other way. ``reason`` is empty when summaries were
+    written; an empty result shows it, so "nothing to summarise" does not
+    look like a failure.
+    """
+
+    def __init__(self, ids: Any = (), *, reason: str = ""):
+        super().__init__(ids)
+        self.reason = reason
+
+    def __repr__(self) -> str:
+        if self or not self.reason:
+            return super().__repr__()
+        return f"[]  # {self.reason}"
+
+
 class MemoryManager:
     """
     Manages all memory-related operations for MemAgent.
@@ -1222,7 +1240,7 @@ class MemoryManager:
                 logger.warning(
                     f"Agent {agent_id} has no memory_ids to search for summaries"
                 )
-                return []
+                return SummaryIds(reason="the agent has no conversation yet")
 
             logger.info(
                 f"Searching {len(memory_ids_to_search)} memory_ids: {memory_ids_to_search}"
@@ -1334,7 +1352,9 @@ class MemoryManager:
                 logger.info(
                     f"No memories found for agent {agent_id} in the specified time range"
                 )
-                return []
+                return SummaryIds(
+                    reason=f"no unsummarised messages in the last {days_back} days"
+                )
 
             # Sort memories by timestamp (epoch seconds; turns stored without
             # an offset are local time, from datetime.now())
@@ -1362,6 +1382,15 @@ class MemoryManager:
                     del group[-keep_recent:]
                 for offset in range(0, len(group), max_memories_per_summary):
                     chunks.append(group[offset : offset + max_memories_per_summary])
+            if not chunks:
+                found = len(all_memories)
+                return SummaryIds(
+                    reason=(
+                        f"{found} message{'' if found == 1 else 's'}, the newest "
+                        f"{keep_recent} of each conversation kept as they are, "
+                        "nothing left to summarise"
+                    )
+                )
             chunks.sort(key=lambda chunk: get_timestamp(chunk[0]))
 
             # Split memories into chunks and create summaries
@@ -1460,14 +1489,17 @@ class MemoryManager:
                     )
 
             logger.info(f"Generated {len(summary_ids)} summaries for agent {agent_id}")
-            return summary_ids
+            return SummaryIds(
+                summary_ids,
+                reason="" if summary_ids else "the model returned no summary",
+            )
 
         except Exception as e:
             logger.error(f"Error generating summaries: {e}")
             import traceback
 
             logger.error(traceback.format_exc())
-            return []
+            return SummaryIds(reason=f"failed: {e}")
 
     def compress_memories_with_llm(
         self,

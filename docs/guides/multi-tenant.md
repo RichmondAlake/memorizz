@@ -67,6 +67,13 @@ for chunk in agent.run_stream(
 Prefer the per-call `event_callback` over changing a singleton callback just
 before a request.
 
+A long `trace` event, most often a tool result, arrives in pieces of about
+420 characters so a page can show it filling in. Every piece has the same
+`trace_id` and `title`; `append` is true on each one after the first and
+`complete` is true on the last. Join them by `trace_id`, or ask for each
+trace once, whole, with
+`agent.set_stream_event_callback(emit_event, chunk_traces=False)`.
+
 ## Isolation semantics
 
 The framework guarantees the following:

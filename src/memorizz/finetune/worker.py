@@ -33,10 +33,14 @@ def load_snapshot(files: RunFiles) -> Dict[str, List[Dict[str, Any]]]:
 
 def trainer_for(config: Dict[str, Any]) -> Callable:
     kind, backbone = config["kind"], config.get("backbone")
-    if config.get("backend") == "unsloth":
+    if config.get("backend") == "unsloth" and kind != "manager":
         from .training.unsloth_backend import train as unsloth_train
 
         return unsloth_train
+    if kind == "manager":
+        from .training.manager_lm import train
+
+        return train
     if kind == "decision" and backbone == "lm":
         from .training.decision_lm import train
 

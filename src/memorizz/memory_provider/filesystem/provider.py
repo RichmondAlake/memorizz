@@ -1066,7 +1066,9 @@ class FileSystemProvider(FileSystemVectorStaging, MemoryProvider):
                 provider.get_provider_info(),
             )
             return provider
-        return config.embedding_provider
+        from ...embeddings import as_embedding_manager
+
+        return as_embedding_manager(config.embedding_provider)
 
     def _get_embedding_provider(self):
         if self._embedding_provider is not None:

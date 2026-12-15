@@ -128,9 +128,10 @@ def datasets(backend: Optional[str] = BACKEND, raw_json: bool = JSON_OUT):
 
 @finetune_app.command("create")
 def create(
-    kind: str = typer.Argument(..., help="decision, embedding or reranker"),
+    kind: str = typer.Argument(..., help="decision, embedding, reranker or manager"),
     task: str = typer.Argument(
-        ..., help="e.g. memory_routing, relevance, custom, retrieval"
+        ...,
+        help="e.g. memory_routing, relevance, custom, retrieval, memory_manager",
     ),
     name: str = typer.Option("", "--name"),
     spec_file: Optional[Path] = typer.Option(
@@ -188,14 +189,34 @@ def generate(
         "--verifier",
         help="provider/model for the blind check, e.g. typesafe/jev-latest or openai/gpt-6.1-mini (default: the teacher).",
     ),
+    scenario: Optional[List[str]] = typer.Option(
+        None,
+        "--scenario",
+        help="Memory manager: only these scenarios (repeatable), e.g. retain_event; "
+        "see `memorizz finetune tasks --json`.",
+    ),
+    rewrite: bool = typer.Option(
+        False,
+        "--rewrite",
+        help="Memory manager: have the teacher reword the messages and, with "
+        "--verify, answer the reworded ones to check their labels.",
+    ),
+    seed: Optional[int] = typer.Option(
+        None, "--seed", help="Memory manager: the seed the examples are drawn with."
+    ),
     backend: Optional[str] = BACKEND,
     raw_json: bool = JSON_OUT,
 ):
-    """Write synthetic examples with a teacher LLM (left pending for review)."""
+    """Write synthetic examples with a teacher LLM (left pending for review).
+    A memory manager's examples are written by code, each from a scenario,
+    and need no model unless --rewrite is given."""
     with _finetuning(backend) as ft:
         report = ft.generate(
             dataset_id,
             count=count,
+            scenarios=scenario or None,
+            rewrite=rewrite,
+            seed=seed,
             teacher=_teacher(teacher),
             context=context,
             topic=topic,
@@ -262,7 +283,9 @@ def examples(
         return
     for e in rows:
         label = json.dumps(e["label"]) if e["label"] else ""
-        text = e["input"].get("state") or e["input"].get("query")
+        text = (
+            e["input"].get("state") or e["input"].get("query") or e["input"].get("user")
+        )
         text = text if isinstance(text, str) else json.dumps(text)
         mark = "✓" if e["verified"] else " "
         print(
@@ -650,7 +673,9 @@ def rank(
 def activate(
     run_id: str,
     use: str = typer.Argument(
-        ..., help="memory_routing or relevance (use swap for embedding and reranking)"
+        ...,
+        help="memory_routing or relevance (use swap for embedding, reranking "
+        "and memory_manager)",
     ),
     backend: Optional[str] = BACKEND,
     raw_json: bool = JSON_OUT,
@@ -722,10 +747,138 @@ def compare(run_id: str, backend: Optional[str] = BACKEND, raw_json: bool = JSON
         print(f"{r['model']['label']} (n={r['count']}): {_metrics_line(r['metrics'])}")
 
 
+@finetune_app.command("manage")
+def manage(
+    said: str = typer.Argument(
+        "", help="What the user said (left out with --consolidate)."
+    ),
+    run_id: Optional[str] = typer.Option(
+        None, "--run", help="A memory manager run (default: the manager in use)."
+    ),
+    model: Optional[Path] = typer.Option(
+        None, "--model", help="A model folder instead of a run."
+    ),
+    memory: Optional[List[str]] = typer.Option(
+        None,
+        "--memory",
+        help='A memory it is shown, as "semantic: Lives in Bristol" (repeatable; '
+        "they become m1, m2, …).",
+    ),
+    reply: str = typer.Option("", "--reply", help="The assistant's reply."),
+    today: Optional[str] = typer.Option(
+        None, "--today", help="The date of the turn, YYYY-MM-DD (default: today)."
+    ),
+    consolidate: bool = typer.Option(
+        False, "--consolidate", help="A consolidation pass over the memories."
+    ),
+    backend: Optional[str] = BACKEND,
+    raw_json: bool = JSON_OUT,
+):
+    """Ask a memory manager what it would write for one turn (or one
+    consolidation pass). Nothing is written to memory."""
+    memories = []
+    for index, line in enumerate(memory or [], start=1):
+        kind, _, content = line.partition(":")
+        if not content.strip():
+            kind, content = "semantic", line
+        memories.append(
+            {
+                "id": f"m{index}",
+                "type": kind.strip().lower(),
+                "content": content.strip(),
+            }
+        )
+    with _finetuning(backend) as ft:
+        out = ft.manager_try(
+            run_id=run_id,
+            model=str(model.expanduser()) if model else None,
+            task="consolidate" if consolidate else "turn",
+            user=said,
+            assistant=reply,
+            memories=memories,
+            today=today,
+        )
+    if raw_json:
+        _print(out, True)
+        return
+    print(f"{out['model']} · {out['seconds']} s")
+    if not out.get("valid"):
+        print(f"  the reply could not be used: {out.get('error') or out.get('raw')}")
+        return
+    for item in out["operations"]:
+        op = item["op"]
+        text = op.get("content") or op.get("question") or ""
+        target = op.get("id") or " + ".join(op.get("ids") or [])
+        date = f" (dated {item['date']})" if item.get("date") else ""
+        skipped = (
+            "" if item["status"] != "skip" else f"  [skipped: {item.get('reason')}]"
+        )
+        print(f"  {op['op']:<9} {target:<8} {text}{date}{skipped}")
+
+
+@finetune_app.command("calls")
+def calls(
+    agent_id: Optional[str] = typer.Option(None, "--agent"),
+    only: Optional[str] = typer.Option(
+        None, "--only", help="labelled, unlabelled, skipped or fallback."
+    ),
+    limit: int = typer.Option(20, "--limit"),
+    import_into: Optional[str] = typer.Option(
+        None,
+        "--import-into",
+        help="A memory manager dataset: add the labelled calls to it as examples.",
+    ),
+    backend: Optional[str] = BACKEND,
+    raw_json: bool = JSON_OUT,
+):
+    """What memory managers did in use: each call's turn and operations."""
+    with _finetuning(backend) as ft:
+        if import_into:
+            _print(ft.import_manager_calls(import_into, agent_id=agent_id), raw_json)
+            return
+        out = ft.manager_calls(agent_id=agent_id, only=only, limit=limit)
+    if raw_json:
+        _print(out, True)
+        return
+    t = out["totals"]
+    print(
+        f"{t['calls']} calls · {t['labelled']} labelled · {t['skipped']} with a "
+        f"skipped operation · {t['fallback']} fell back"
+    )
+    for row in out["rows"]:
+        ops = ", ".join(
+            item["op"]["op"] + ("" if item["status"] != "skip" else " (skipped)")
+            for item in row.get("operations") or []
+        )
+        said = row.get("user") or "(consolidation)"
+        mark = "✓" if row.get("correction") else " "
+        print(f"{row['call_id']} {mark} {ops or 'reply not usable':<32} {said[:80]}")
+
+
+@finetune_app.command("gate")
+def gate(run_id: str, backend: Optional[str] = BACKEND, raw_json: bool = JSON_OUT):
+    """May this memory manager replace the one in use? It must be no more
+    than 2 points worse on a fixed set and at least as good on recent turns."""
+    with _finetuning(backend) as ft:
+        out = ft.manager_gate(run_id)
+    if raw_json:
+        _print(out, True)
+        return
+    print(f"{out['status']}: {out['reason']}")
+
+
 @finetune_app.command("swap")
 def swap(
-    card: str = typer.Argument(..., help="memory_routing, embedding or reranking"),
+    card: str = typer.Argument(
+        ..., help="memory_routing, embedding, reranking or memory_manager"
+    ),
     run_id: str = typer.Argument(...),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Memory manager: swap in even when the gate cannot compare it "
+        "with the one in use, or it scored worse.",
+    ),
     dimensions: Optional[int] = typer.Option(
         None,
         "--dimensions",
@@ -744,6 +897,7 @@ def swap(
             run_id,
             progress=lambda m: print(m, file=sys.stderr, flush=True),
             dimensions=dimensions,
+            force=force,
         )
     _print(result, raw_json)
 
@@ -761,7 +915,9 @@ def plan(
 
 @finetune_app.command("swap-back")
 def swap_back(
-    card: str = typer.Argument(..., help="memory_routing, embedding or reranking"),
+    card: str = typer.Argument(
+        ..., help="memory_routing, embedding, reranking or memory_manager"
+    ),
     backend: Optional[str] = BACKEND,
     raw_json: bool = JSON_OUT,
 ):

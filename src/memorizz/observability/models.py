@@ -98,7 +98,8 @@ ATTRIBUTE_FIELDS = (
         }
     )
     # A decision-model call: what asked, the model, and its answers
-    # (probabilities and option names, never the text that was read).
+    # (probabilities and option names, never the text that was read). A
+    # memory manager adds what became of each operation it proposed.
     | frozenset(
         {
             "decision_feature",
@@ -107,6 +108,7 @@ ATTRIBUTE_FIELDS = (
             "decision_count",
             "decision_answer",
             "decision_answers",
+            "decision_details",
             "decision_background",
         }
     )

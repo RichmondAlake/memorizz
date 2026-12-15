@@ -601,6 +601,9 @@ class EntityAttribute(BaseModel):
     #: ``created_at`` (when it became the current value here) is used.
     #: ``created_at`` is also the recorded time: when the system learned it.
     valid_from: Optional[str] = None
+    #: The user's own time words for an event ("last Saturday"), kept beside
+    #: the date worked out from them, or alone when they name no day.
+    when_said: Optional[str] = None
     #: On a write only, never stored: this value replaces one that was wrong
     #: rather than one that stopped being true. The replaced value is kept
     #: in the history as ``corrected`` and the new one takes its valid-from.
@@ -3220,6 +3223,7 @@ class EntityMemory:
                 ("kind", None),
                 ("level", None),
                 ("valid_from", None),
+                ("when_said", None),
                 ("history", []),
                 ("confirmations", None),
                 ("last_seen", None),

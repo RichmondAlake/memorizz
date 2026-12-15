@@ -266,7 +266,9 @@ class ToolManager:
                 return f"Error: Unknown tool type '{tool_type}'", None
 
         except Exception as e:
-            logger.error(f"Tool execution failed: {e}")
+            # The model gets the error as the tool result; a tool that says no
+            # is not an application error.
+            logger.warning(f"Tool execution failed: {e}")
             return f"Error executing tool: {str(e)}", None
 
     def get_tool_metadata(

@@ -21,6 +21,22 @@ UNKNOWN_ENTITY_ID = (
 )
 
 
+def _with_event_date(attribute: Dict[str, Any]) -> Any:
+    """An event's value with the day it happened, so the model can answer
+    "when did I...?": ``Ran a 10k (on 2026-04-19)``. An event whose time
+    words named no day keeps those words: ``(recently)``."""
+    value = attribute.get("value")
+    if attribute.get("kind") != "event" or not isinstance(value, str):
+        return value
+    day = str(attribute.get("valid_from") or "")[:10]
+    if len(day) == 10 and day[4] == "-" and day not in value:
+        return f"{value} (on {day})"
+    said = str(attribute.get("when_said") or "").strip()
+    if said and not day and said.lower() not in value.lower():
+        return f"{value} ({said})"
+    return value
+
+
 class EntityMemoryManager:
     """Simple wrapper that exposes entity memory operations to MemAgent."""
 
@@ -315,7 +331,7 @@ class EntityMemoryManager:
             return {}
 
         attribute_map = {
-            attr.get("name"): attr.get("value")
+            attr.get("name"): _with_event_date(attr)
             for attr in record.get("attributes", [])
             if attr.get("name")
         }

@@ -505,6 +505,28 @@ def _shared_upkeep(provider: Any, agent_id: Optional[str]) -> _UpkeepState:
         return by_agent.setdefault(str(agent_id), _UpkeepState())
 
 
+def memory_writes_pending(
+    provider: Any, agent_id: Optional[str], memory_id: Any
+) -> bool:
+    """True while a turn of this conversation still has its memory written in
+    this process: the extraction gate, the memory manager or fact extraction
+    is queued or running. A page that lists a turn's steps asks, to know
+    when the list is complete."""
+    if provider is None or not agent_id or not memory_id:
+        return False
+    with _UPKEEP_STATES_LOCK:
+        try:
+            state = (_UPKEEP_STATES.get(provider) or {}).get(str(agent_id))
+        except TypeError:
+            return False
+    if state is None:
+        return False
+    wanted = str(memory_id)
+    with state.lock:
+        keys = list(state.routing) + list(state.routing_draining)
+    return any(str(key[0]) == wanted for key in keys)
+
+
 #: How many times further conversation recall looks than its candidate limit.
 _TURN_OVERFETCH = 3
 
@@ -539,6 +561,8 @@ class MemAgent:
     _last_memory_attribution_context = _ContextLocal()
     _thread_ids_by_memory = _ContextLocal(dict)
     _stream_event_callback = _ContextLocal()
+    # False delivers each trace to the callback once, whole.
+    _stream_chunk_traces = _ContextLocal(lambda: True)
     # Delegate task events for the current run (a harness showing subagents).
     _delegation_event_callback = _ContextLocal()
     _stream_trace_events = _ContextLocal()
@@ -665,6 +689,7 @@ class MemAgent:
         multi_tenant: bool = False,
         raise_errors: bool = False,
         decision_model: Any = None,
+        memory_manager: Any = None,
         refine_cycle: Optional[bool] = None,
         refine_interval_hours: Optional[float] = None,
         voice: bool = False,
@@ -781,8 +806,9 @@ class MemAgent:
         # MemoRizz is memory-first by default. A bare MemAgent gets a durable,
         # zero-configuration filesystem provider; callers that intentionally
         # need a stateless agent can opt out explicitly with
-        # ``memory_provider=False`` (an explicit empty ``memory_types=[]`` only
-        # disables active memory systems, not agent/config persistence).
+        # ``memory_provider=False``. An explicit empty ``memory_types=[]`` is
+        # stateless too (no turn is read or kept) while the provider still
+        # holds the agent's own record and its traces.
         self.uses_default_memory_provider = memory_provider is None
         if memory_provider is None:
             from ..memory_provider import create_default_memory_provider
@@ -822,6 +848,9 @@ class MemAgent:
         self.toolbox = toolbox
         self.skillbox = skillbox
         self.authored_skills = list(authored_skills or [])
+        # Authored skills a store refused before the agent's own record
+        # existed (Oracle's skill rows point at it); written on the first save.
+        self._pending_authored_skills: List[Any] = []
         self.skill_retrieval = bool(skill_retrieval)
         self.skill_retrieval_config = dict(skill_retrieval_config or {})
         self.context_policy = ContextPolicy.from_value(context_policy)
@@ -1100,6 +1129,15 @@ class MemAgent:
         # memorizz.decision_models); None: those features use "auto".
         self.decision_model = DecisionModelConfig.from_value(decision_model)
         self._deciders: Dict[Any, Any] = {}
+        from ..memory_manager import MemoryManagerConfig
+
+        # A small model that writes the memory operations after each turn
+        # and in consolidation (see memorizz.memory_manager); None: the
+        # background model extracts facts, as before. Kept as
+        # ``manager_model``: ``self.memory_manager`` is the agent's own
+        # conversation-memory manager.
+        self.manager_model = MemoryManagerConfig.from_value(memory_manager)
+        self._manager_problems: Dict[str, str] = {}
         self._retrieval_scoring_cache: Optional[Tuple[Any, RetrievalScoring]] = None
         self._internet_access_failure_count = 0
         self._internet_access_disabled_reason: Optional[str] = None
@@ -1926,6 +1964,10 @@ class MemAgent:
 
     def _initialize_memory_types(self, application_mode, memory_types):
         """Initialize active memory types based on application mode or explicit memory_types."""
+        # An explicitly empty list is a stateless agent: see ``_memoryless``.
+        self._no_memory_types = (
+            isinstance(memory_types, (list, tuple, set)) and not memory_types
+        )
         # If explicit memory_types provided, use them when they are list-like.
         if memory_types is not None:
             raw_values: Optional[List[Any]] = None
@@ -3398,8 +3440,31 @@ class MemAgent:
             normalized.append(path_value)
         return normalized
 
-    def _persist_authored_skills(self, *, strict: bool = False) -> List[str]:
-        """Persist explicitly authored skills without enabling learning machinery."""
+    @property
+    def _memoryless(self) -> bool:
+        """True for an agent built with ``memory_types=[]`` and nothing since.
+
+        Such an agent keeps no conversation: a turn reads no history,
+        summaries or recalled memories and none is written after it. The
+        provider still holds the agent's own record and its traces. Switching
+        a memory on afterwards (entity memory, continual learning) ends it.
+        """
+        return bool(getattr(self, "_no_memory_types", False)) and not (
+            self.active_memory_types
+        )
+
+    def _persist_authored_skills(
+        self, *, strict: bool = False, values: Optional[List[Any]] = None
+    ) -> List[str]:
+        """Persist explicitly authored skills without enabling learning machinery.
+
+        A skill the store refuses is kept and written again once the agent's
+        own record is stored (:meth:`save`, or the first turn's registration),
+        which is when ``strict`` makes a refusal an error.
+        """
+        if values is None:
+            values = list(self.authored_skills)
+            self._pending_authored_skills = []
         if self.skillbox is None:
             message = "Authored skills require a Skillbox or memory provider"
             if strict:
@@ -3410,7 +3475,7 @@ class MemAgent:
 
         persisted: List[str] = []
         failures: List[str] = []
-        for value in self.authored_skills:
+        for value in values:
             try:
                 if isinstance(value, Skill):
                     skill = value
@@ -3444,14 +3509,30 @@ class MemAgent:
                 else:
                     persisted.append(str(existing.skill_id))
             except Exception as exc:
-                logger.warning("Failed to persist authored skill: %s", exc)
                 failures.append(str(exc))
+                self._pending_authored_skills.append(value)
+                if strict:
+                    continue
+                if self._agent_record_stored:
+                    logger.warning("Failed to persist authored skill: %s", exc)
+                else:
+                    logger.info(
+                        "An authored skill waits for the agent to be saved: %s", exc
+                    )
         if strict and failures:
             raise RuntimeError(
                 "One or more authored skills could not be persisted: "
                 + "; ".join(failures)
             )
         return persisted
+
+    def _flush_authored_skills(self, *, strict: bool = False) -> List[str]:
+        """Write the authored skills that waited for the agent's record."""
+        if not self._pending_authored_skills:
+            return []
+        waiting = self._pending_authored_skills
+        self._pending_authored_skills = []
+        return self._persist_authored_skills(strict=strict, values=waiting)
 
     def _build_skills_marketplace_config(
         self,
@@ -5674,6 +5755,8 @@ class MemAgent:
                     persistence.save_agent(self)
                 self._registered_memory_ids = desired_memory_ids
                 self._registration_attempted = True
+                self._agent_record_stored = True
+                self._flush_authored_skills()
             except Exception as exc:
                 level = (
                     logging.DEBUG if self._registration_attempted else logging.WARNING
@@ -7424,10 +7507,16 @@ class MemAgent:
                 bypass_reason=self._cache_bypass_reason,
             )
         self._record_interaction(query, recorded, memory_id, thread_id, user_id=user_id)
+        if self._memoryless:
+            # Nothing was kept, so there is nothing to compact or learn from.
+            self._note_tools_offered()
+            return
         self._schedule_background_compaction(response)
         self._note_turn_for_consolidation(memory_id, user_id, thread_id)
         self._note_turn_for_persona_learning(memory_id, user_id)
-        self._note_turn_for_routing(query, memory_id, user_id, thread_id)
+        self._note_turn_for_routing(
+            query, memory_id, user_id, thread_id, response=response
+        )
         self._note_turn_for_prospection(memory_id, user_id, thread_id)
         self._note_tools_offered()
 
@@ -9246,9 +9335,20 @@ class MemAgent:
         return self
 
     def set_stream_event_callback(
-        self, callback: Optional[Callable[[Dict[str, Any]], None]]
+        self,
+        callback: Optional[Callable[[Dict[str, Any]], None]],
+        *,
+        chunk_traces: bool = True,
     ):
         """Attach or clear a callback for structured streaming events.
+
+        A long ``trace`` event (a tool result, most often) arrives in pieces
+        of about 420 characters: every piece carries the same ``trace_id``
+        and ``title``, ``append`` is true on each one after the first, and
+        ``complete`` is true on the last. A page can then show a result as it
+        fills in. A host that wants one event per trace passes
+        ``chunk_traces=False`` and gets each trace once, whole
+        (``append=False``, ``complete=True``).
 
         The callback receives a single ``dict`` per event with at minimum a
         ``type`` key. The full taxonomy of events emitted during a
@@ -9281,6 +9381,7 @@ class MemAgent:
         with the callback events.
         """
         self._stream_event_callback = callback
+        self._stream_chunk_traces = bool(chunk_traces)
         return self
 
     def _emit_stream_event(
@@ -9344,6 +9445,8 @@ class MemAgent:
             self._preview_stream_payload(content, limit=preview_limit)
             or "(empty result)"
         )
+        if not self._stream_chunk_traces:
+            chunk_size = max(len(payload_text), 1)
         chunks = [
             payload_text[i : i + chunk_size]
             for i in range(0, len(payload_text), chunk_size)
@@ -11616,7 +11719,8 @@ class MemAgent:
             except Exception as e:
                 logger.warning(f"Learned-skill retrieval failed: {e}")
 
-        if self.memory_manager:
+        memory_manager = None if self._memoryless else self.memory_manager
+        if memory_manager:
             self._join_background_compaction(memory_id, user_id)
             # Load conversation history
             try:
@@ -11974,7 +12078,7 @@ class MemAgent:
                 context["entity_memory_profiles_elsewhere"] = elsewhere
 
         # Inject existing summary references so the agent knows what can be expanded
-        if self.memory_manager:
+        if memory_manager:
             try:
                 summaries = self._timed_memory_read(
                     "summaries",
@@ -11995,9 +12099,13 @@ class MemAgent:
                 logger.debug("Failed to load summary references: %s", e)
 
         try:
-            others = self._other_conversations_digest(
-                self._other_recall_memories(self._active_retrieval_policy()),
-                user_id=user_id,
+            others = (
+                []
+                if self._memoryless
+                else self._other_conversations_digest(
+                    self._other_recall_memories(self._active_retrieval_policy()),
+                    user_id=user_id,
+                )
             )
         except Exception as exc:
             logger.debug("Could not list other conversations: %s", exc)
@@ -12361,6 +12469,8 @@ class MemAgent:
                     # current value, whatever an older message said.
                     "- You read these records and do not change them. A record is the current value: when it disagrees with an earlier message in the conversation or in memory, the record is right.\n"
                     if not self.entity_policy.writes
+                    else "- What the user tells you about themselves is saved after each turn, and what they correct or ask you to forget is changed or removed then too. You have no tool for this and need none: confirm in a few words, and never say you cannot remember or forget something.\n"
+                    if self._turns_are_managed()
                     else "- Facts the user shares about themselves and others are saved automatically after each turn; call 'entity_memory_upsert' only when the user asks you to correct or change a stored fact.\n"
                     if self._turn_capture_mode()
                     else "- After the user shares stable personal info (name, preferences, background, ongoing projects, likes/dislikes), call 'entity_memory_upsert' with the attribute/value pair so it persists.\n"
@@ -13116,14 +13226,21 @@ class MemAgent:
 
     def _sync_entity_write_tool(self) -> None:
         """The upsert tool is offered only to an agent that may change entity
-        memory (``EntityPolicy.writes``)."""
+        memory (``EntityPolicy.writes``) and has no memory manager.
+
+        With a manager there is one writer. Left with the tool, the chat
+        model files the user's facts under their name while the manager
+        writes to the user's own record and is shown only that one, so it
+        cannot change or forget what the chat model stored; and the chat
+        model's writes pass none of the manager's checks."""
         upsert = getattr(self, "_entity_memory_upsert_tool", None)
         if upsert is None or not self.tool_manager:
             return
         offered = "entity_memory_upsert" in (self.tool_manager.list_tools() or [])
-        if self.entity_policy.writes and not offered:
+        wanted = bool(self.entity_policy.writes and not self._turns_are_managed())
+        if wanted and not offered:
             self.tool_manager.add_tool(upsert)
-        elif not self.entity_policy.writes and offered:
+        elif not wanted and offered:
             self.tool_manager.remove_tool("entity_memory_upsert")
 
     def _register_semantic_layer_tools(self) -> None:
@@ -14051,7 +14168,7 @@ class MemAgent:
     ):
         """Record the interaction in memory."""
         session = session_for(self)
-        if not self.memory_manager:
+        if not self.memory_manager or self._memoryless:
             if session:
                 session.persistence["conversation"] = "not_configured"
             return
@@ -14867,6 +14984,10 @@ class MemAgent:
             config=self.memory_consolidation,
             knowledge_base_ids=getattr(self, "knowledge_base_ids", None) or (),
             decision_model=getattr(self, "decision_model", None),
+            manager=self._manager_for("consolidation"),
+            entity_policy=getattr(self, "entity_policy", None),
+            observe=self._record_decision,
+            manager_reads_turns=self._manager_for("turns") is not None,
         )
 
     def _keep_consolidation_plan(self, plan: Any) -> None:
@@ -15643,7 +15764,7 @@ class MemAgent:
                 }
             )
         self.memory_routing = config
-        self._register_memory_routing_tools()
+        self._sync_memory_write_tools()
         return self
 
     def with_reranker(self, reranker: Any):
@@ -15658,6 +15779,96 @@ class MemAgent:
 
         self.reranker = RerankerConfig.from_value(reranker)
         return self
+
+    def with_memory_manager(self, memory_manager: Any):
+        """The memory manager: a small model that reads each turn and writes
+        the memory operations (store, change, forget, ask) in place of the
+        background model's fact extraction, and proposes the merges of a
+        consolidation pass. ``"finetuned:<run id>"`` (or ``"finetuned"`` for
+        the one in use on the Fine-tuning page), a model folder, a MemoRizz
+        LLM provider, your own ``(system, prompt) -> str``, or None to turn
+        it off. A reply that cannot be used falls back to the background
+        model. ``MemoryRoutingConfig(manager=False)`` or
+        ``ConsolidationConfig(manager=False)`` keeps one of the two paths on
+        the background model. See :mod:`memorizz.memory_manager`. Returns
+        the agent."""
+        from ..memory_manager import MemoryManagerConfig
+
+        self.manager_model = MemoryManagerConfig.from_value(memory_manager)
+        self._manager_problems = {}
+        self._sync_memory_write_tools()
+        return self
+
+    def _turns_are_managed(self) -> bool:
+        """Whether a memory manager reads this agent's turns (by its
+        settings: the model is not loaded to answer)."""
+        routing = getattr(self, "memory_routing", None)
+        setting = getattr(routing, "manager", None)
+        return bool(
+            setting is not False
+            and (
+                getattr(self, "manager_model", None) is not None or setting is not None
+            )
+            and getattr(self, "memory_provider", None) is not None
+        )
+
+    def _sync_memory_write_tools(self) -> None:
+        """Offer or withdraw the chat model's own memory write tools
+        (``entity_memory_upsert`` and ``remember``) to match the settings."""
+        self._sync_entity_write_tool()
+        self._register_memory_routing_tools()
+
+    def _manager_for(self, path: str) -> Any:
+        """The :class:`~memorizz.memory_manager.MemoryManager` for ``"turns"``
+        or ``"consolidation"``, or None when that path has none (or it cannot
+        run on this machine: said once, then the background model is used)."""
+        from ..memory_manager import manager_for, resolve
+
+        setting = (
+            getattr(self.memory_routing, "manager", None)
+            if path == "turns"
+            else getattr(self.memory_consolidation, "manager", None)
+        )
+        try:
+            config = resolve(setting, getattr(self, "manager_model", None))
+            if config is None:
+                return None
+            manager = manager_for(config, self.memory_provider)
+            problem = manager.problem
+        except Exception as exc:
+            manager, problem = None, f"{type(exc).__name__}: {exc}"
+        if problem:
+            problems = self.__dict__.setdefault("_manager_problems", {})
+            if problems.get(path) != problem:
+                problems[path] = problem
+                logger.warning(
+                    "The memory manager is not available (%s); the background "
+                    "model is used instead",
+                    problem,
+                )
+            return None
+        return manager
+
+    def memory_questions(self, status: Optional[str] = "open") -> List[Dict[str, Any]]:
+        """Questions the memory manager queued for the user (ASK_USER): a
+        message disagreed with a stored memory without saying anything had
+        changed. Newest first; ``status=None`` lists answered ones too."""
+        if self.memory_provider is None:
+            return []
+        from .managed_memory import ManagedMemory
+
+        return ManagedMemory(self).questions(status)
+
+    def answer_memory_question(
+        self, question_id: str, content: Optional[str] = None, *, by: str = ""
+    ) -> Dict[str, Any]:
+        """Close a question from :meth:`memory_questions`. With ``content``
+        (for example ``"Lives in Glasgow (previously Leeds)"``) the memory it
+        was about is replaced, its old value kept in its history; with none
+        the memory stays as it is."""
+        from .managed_memory import ManagedMemory
+
+        return ManagedMemory(self).answer(question_id, content, by=by)
 
     def with_decision_model(self, decision_model: Any):
         """The decision model that features switched on with ``True`` ask:
@@ -15742,6 +15953,20 @@ class MemAgent:
         }
         if len(answers) == 1:
             attributes["decision_answer"] = answers[0]
+        # What became of each thing the model proposed (a memory manager's
+        # operations), a line each.
+        # A line the trace store would refuse is left out, so the step itself
+        # is still recorded.
+        from ..observability.privacy import validate_opaque
+
+        details: List[str] = []
+        for line in report.get("details") or []:
+            try:
+                details.append(validate_opaque(str(line)[:240]))
+            except ValueError:
+                continue
+        if details:
+            attributes["decision_details"] = details[:12]
         for load in report.get("loads") or []:
             self._record_decision_event(
                 kind="model_load",
@@ -15972,11 +16197,12 @@ class MemAgent:
             )
 
     def _register_memory_routing_tools(self) -> None:
-        """The ``remember`` tool, while memory routing is on."""
+        """The ``remember`` tool, while memory routing is on and no memory
+        manager reads the turns (the manager is then the one writer)."""
         if not self.tool_manager or not self.memory_provider:
             return
         registered = "remember" in (self.tool_manager.list_tools() or [])
-        if not self.memory_routing.enabled:
+        if not self.memory_routing.enabled or self._turns_are_managed():
             if registered:
                 self.tool_manager.remove_tool("remember")
             return
@@ -16910,12 +17136,18 @@ class MemAgent:
         memory_id: Optional[str],
         user_id: Optional[str],
         thread_id: Optional[str],
+        response: Any = None,
     ) -> None:
         """Queue the user's message to be routed off the turn (or, with entity
-        capture, to have its entity facts filed)."""
+        capture, to have its entity facts filed). With a memory manager, the
+        manager reads the turn first and writes its operations; the rest runs
+        only when its reply could not be used."""
         from .memory_routing import worth_capturing
 
         mode = self._turn_capture_mode()
+        managed = self._turns_are_managed()
+        if managed and not mode:
+            mode = "manager"
         tool_writes = list(self._turn_entity_tool_writes or [])
         self._turn_entity_tool_writes = []
         if (
@@ -16942,6 +17174,8 @@ class MemAgent:
             "sealed": self._active_retrieval_policy().is_sealed,
             "mode": mode,
             "tool_writes": tool_writes,
+            "managed": managed,
+            "response": response if isinstance(response, str) else "",
         }
         upkeep = self._upkeep()
         with upkeep.lock:
@@ -16963,10 +17197,21 @@ class MemAgent:
                     # The extraction gate: no model reads a message that
                     # holds nothing worth keeping.
                     gate = self._extraction_gate(current["text"])
-                    if (
+                    gate_skips = (
                         gate is not None
                         and gate["durable"] < self.memory_routing.gate_threshold
-                    ):
+                    )
+                    # The gate asks whether a message holds something worth
+                    # keeping. "Please forget that I have a dog" does not,
+                    # and neither does a remark that disagrees with what is
+                    # stored, yet both are the manager's to act on. So once
+                    # the user has memories the manager reads every message.
+                    manager_reads = bool(
+                        gate_skips
+                        and current.get("managed")
+                        and self._manager_has_memories(current)
+                    )
+                    if gate_skips and not manager_reads:
                         self._last_capture_gate = {**gate, "skipped": True}
                         logger.info(
                             "Memory capture skipped a message the gate judged "
@@ -16975,9 +17220,52 @@ class MemAgent:
                         )
                         continue
                     self._last_capture_gate = (
-                        {**gate, "skipped": False} if gate is not None else None
+                        {
+                            **gate,
+                            "skipped": False,
+                            **({"read_by_manager": True} if manager_reads else {}),
+                        }
+                        if gate is not None
+                        else None
                     )
-                    if current.get("mode") == "entities":
+                    receipt = (
+                        self._manage_turn(current) if current.get("managed") else None
+                    )
+                    if receipt is None and manager_reads:
+                        # No usable reply, and the gate found nothing to
+                        # extract: the background model is not asked.
+                        receipt = {
+                            "reason": "The memory manager gave no usable reply "
+                            "and the gate judged the message not worth keeping."
+                        }
+                    if receipt is not None:
+                        pass
+                    elif current.get("mode") == "manager" and not (
+                        self._entity_memory_enabled
+                        and self.entity_memory_manager
+                        and self.entity_memory_manager.is_enabled()
+                    ):
+                        receipt = {
+                            "reason": "The memory manager gave no usable reply "
+                            "and entity memory is off: nothing was captured."
+                        }
+                    elif current.get("mode") == "manager":
+                        # No usable reply and no capture of its own: the
+                        # background model (else the chat model) reads it.
+                        receipt = self._capture_entities_from_text(
+                            current.get("text"),
+                            entity_memory_id=current.get("entity_memory_id"),
+                            user_id=current.get("user_id"),
+                            thread_id=current.get("thread_id"),
+                            description="what the user wrote",
+                            source="entity_capture",
+                            change_source="entity_capture:turn",
+                            tool_writes=list(current.get("tool_writes") or []),
+                            memory_id=current.get("memory_id"),
+                            sealed=bool(current.get("sealed")),
+                            fallback_to_chat_model=True,
+                        )
+                    elif current.get("mode") == "entities":
                         receipt = self._capture_turn_entities(current)
                     else:
                         receipt = self._file_routed(
@@ -17015,6 +17303,63 @@ class MemAgent:
         ):
             with upkeep.lock:
                 upkeep.routing_draining.discard(key)
+
+    def _manager_has_memories(self, item: Dict[str, Any]) -> bool:
+        """Whether the manager would be shown any stored memory for this
+        turn: with none there is nothing to change, forget or contradict,
+        and the extraction gate's verdict stands."""
+        if item.get("sealed") or self._manager_for("turns") is None:
+            return False
+        from .managed_memory import ManagedMemory
+
+        try:
+            view, _, _ = ManagedMemory(self).view(
+                memory_id=str(item.get("memory_id") or ""),
+                entity_memory_id=item.get("entity_memory_id"),
+                user_id=item.get("user_id"),
+                message=str(item.get("text") or ""),
+                limit=1,
+            )
+        except Exception as exc:
+            logger.debug("Reading the manager's view failed: %s", exc)
+            return False
+        return bool(view)
+
+    def _manage_turn(self, item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """One turn through the memory manager: it reads the message with the
+        user's stored memories and its operations are checked and carried
+        out. None when there is no manager, the conversation is sealed, or
+        the reply could not be used (the caller then captures the message
+        the way it did before)."""
+        if item.get("sealed"):
+            return {
+                "stored": False,
+                "memory_type": None,
+                "memory_id": item.get("memory_id"),
+                "source": "memory_manager",
+                "reason": "Nothing is kept from a sealed conversation.",
+            }
+        manager = self._manager_for("turns")
+        if manager is None:
+            return None
+        from .managed_memory import ManagedMemory
+
+        try:
+            receipt = ManagedMemory(self).turn(manager, item)
+        except Exception as exc:
+            logger.warning(
+                "The memory manager failed on a turn (%s); the background "
+                "model reads it instead",
+                exc,
+            )
+            return None
+        self._last_manager_receipt = receipt
+        if receipt is None:
+            logger.info(
+                "The memory manager's reply could not be used; the background "
+                "model reads the turn instead"
+            )
+        return receipt
 
     def _turn_capture_mode(self) -> Optional[str]:
         """How the user's message is kept after its turn: ``"route"`` (memory
@@ -17314,6 +17659,9 @@ class MemAgent:
             "reranker": self.reranker.to_dict() if self.reranker else None,
             "decision_model": (
                 self.decision_model.to_dict() if self.decision_model else None
+            ),
+            "memory_manager": (
+                self.manager_model.to_dict() if self.manager_model else None
             ),
         }
 
@@ -18062,6 +18410,13 @@ class MemAgent:
         action that needs the approval gate. A turn that did call one is
         still never cached (admission), so only answers given without them
         are served.
+
+        A read-only tool whose answers vary (web search) doesn't count either.
+        Without a similarity cut-off the router offers its closest tools on
+        every turn, so such a candidate says nothing about this request and
+        used to switch the cache off for the whole agent. Admission already
+        covers it: a turn that called one is never written, so an entry is an
+        answer the model gave without it.
         """
         from ..prospection.guard import INTERNAL_DOMAINS
 
@@ -18092,8 +18447,6 @@ class MemAgent:
                 continue
             if policy.get("side_effects") or policy.get("requires_approval"):
                 return "side_effecting_tool_candidate"
-            if policy.get("deterministic") is False:
-                return "nondeterministic_tool_candidate"
         return None
 
     def _semantic_cache_metadata(
@@ -18949,8 +19302,23 @@ class MemAgent:
         return result
 
     def set_persona(self, persona, save: bool = True):
-        """Set persona (delegated to persona manager) and ensure persona tools are registered."""
+        """Replace the agent's persona and register the persona tools.
+
+        This is the host's own choice, so it also replaces the persona on the
+        agent's stored record: an evolved version saved there (by
+        ``update_persona`` or persona learning) would otherwise come back on
+        the next save, the same id at a higher version.
+        """
         result = self.persona_manager.set_persona(persona, self.agent_id, save)
+        if result and save and self._agent_record_stored and self.memory_provider:
+            try:
+                persistence.update_agent_record(
+                    self.memory_provider,
+                    self.agent_id,
+                    persona=self.persona_manager.configuration_persona,
+                )
+            except Exception as exc:
+                logger.warning("The stored agent keeps its earlier persona: %s", exc)
         try:
             self._register_persona_tools()
         except Exception as exc:
@@ -19055,8 +19423,13 @@ class MemAgent:
 
         Returns:
             MemAgent: Self, for method chaining
+
+        Raises:
+            RuntimeError: An authored skill could not be stored.
         """
-        return persistence.save_agent(self)
+        saved = persistence.save_agent(self)
+        self._flush_authored_skills(strict=True)
+        return saved
 
     def publish(
         self,
@@ -19262,7 +19635,9 @@ class MemAgent:
         Returns:
         --------
         List[str]
-            List of summary IDs that were created
+            List of summary IDs that were created. When it is empty, its
+            ``reason`` says why (for example every message was within
+            ``keep_recent``).
         """
         manager = self.memory_manager or MemoryManager(self.memory_provider)
         selected_memory_ids = [memory_id] if memory_id else self.memory_ids

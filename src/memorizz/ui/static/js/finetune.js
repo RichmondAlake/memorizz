@@ -96,7 +96,7 @@
     return el;
   };
   const narrow = () => window.matchMedia("(max-width: 960px)").matches;
-  const KIND = { decision: "Decision model", embedding: "Embedding model", reranker: "Reranker" };
+  const KIND = { decision: "Decision model", embedding: "Embedding model", reranker: "Reranker", manager: "Memory manager" };
   const DEVICE = { mps: "Apple GPU (MPS)", cuda: "NVIDIA GPU (CUDA)", cpu: "CPU" };
   const STATUS = { pending: "to review", accepted: "accepted", rejected: "rejected" };
   const statusPill = (status) => {
@@ -108,11 +108,12 @@
     { key: "memory_routing", title: "Memory routing", match: (d) => d.kind === "decision" && d.task === "memory_routing" },
     { key: "embedding", title: "Memory embeddings", match: (d) => d.kind === "embedding" },
     { key: "reranking", title: "Memory reranking", match: (d) => d.kind === "reranker" || (d.kind === "decision" && d.task === "relevance") },
+    { key: "memory_manager", title: "Memory manager", match: (d) => d.kind === "manager" },
     { key: "other", title: "Other decisions", match: () => true },
   ];
   const jobOf = (d) => JOBS.find((j) => j.match(d)).key;
   const sameJob = (a, b) => a.kind === b.kind && jobOf(a) === jobOf(b);
-  const primaryMetric = (d) => (d.kind === "decision" && d.task !== "relevance" ? "accuracy" : "ndcg@10");
+  const primaryMetric = (d) => (d.kind === "manager" ? "ops_exact" : d.kind === "decision" && d.task !== "relevance" ? "accuracy" : "ndcg@10");
   const METRICS = {
     accuracy: { words: "Right answers", short: "accuracy", up: true, pct: true },
     macro_f1: { words: "Right answers, each option weighted equally", short: "macro-F1", up: true, pct: true },
@@ -126,6 +127,11 @@
     "recall@5": { words: "Right memory in the top 5", short: "recall@5", up: true, pct: true },
     "recall@10": { words: "Right memory in the top 10", short: "recall@10", up: true, pct: true },
     map: { words: "Right memories ranked high", short: "MAP", up: true, pct: true },
+    ops_exact: { words: "Right operations on the right memories", short: "ops exact", up: true, pct: true },
+    content_f1: { words: "Wording close to the right memory", short: "content F1", up: true, pct: true },
+    date_exact: { words: "Events that get the right date", short: "date exact", up: true, pct: true },
+    schema_valid: { words: "Replies that follow the operation schema", short: "schema valid", up: true, pct: true },
+    json_valid: { words: "Replies that are JSON", short: "JSON valid", up: true, pct: true },
   };
   const metricWords = (key, job) => (key === "accuracy" && job === "memory_routing" ? "Right store chosen" : (METRICS[key] || { words: key }).words);
   const metricValue = (key, v) => (METRICS[key] && !METRICS[key].pct ? fmt(v) : pct(v));
@@ -158,6 +164,7 @@
   }
   const exampleCell = (e) => {
     const input = e.input || {};
+    if (input.memories !== undefined || input.task !== undefined) return M.exampleCell(e);
     if (input.state !== undefined) return clampText(typeof input.state === "string" ? input.state : JSON.stringify(input.state, null, 1));
     const negatives = input.negatives || [];
     return h(
@@ -168,6 +175,10 @@
       negatives.length ? h("div", {}, h("span", { class: "ft-k" }, `Look-alikes that don't (${negatives.length})`), clampText(negatives.join("\n"), 2)) : null,
     );
   };
+
+  // The memory manager's views (finetune_manager.js); functions declared
+  // below are hoisted, so they can be handed over here.
+  const M = window.MemorizzFinetuneManager({ h, api, fill, say, busy, autosize, pct, fmt, plural, readOnly, S, clampText, setTab: (key) => setTab(key), runJob: (...args) => runJob(...args) });
 
   // -- polling a background job ------------------------------------------------
   async function runJob(path, body, button, note, message, done) {
@@ -219,7 +230,7 @@
 
   function caption(c, job) {
     const e = c.evidence;
-    const unit = c.kind === "decision" ? "examples" : "questions";
+    const unit = c.kind === "decision" || c.kind === "manager" ? "examples" : "questions";
     const split = SPLIT_WORDS[e.split] ?? e.split;
     const parts = [`${metricWords(e.metric, job)} (${(METRICS[e.metric] || { short: e.metric }).short})`];
     let set = e.sets && e.sets.length > 1
@@ -235,7 +246,7 @@
   // "p = 0.004; 9 of 17 questions differ": how likely the difference is chance.
   const chanceNote = (t, metric) => {
     if (!t) return "";
-    const unit = metric === "accuracy" ? "examples" : "questions";
+    const unit = metric === "accuracy" || metric === "ops_exact" ? "examples" : "questions";
     return `${t.p < 0.001 ? "p < 0.001" : `p = ${t.p}`}; ${t.differ} of ${t.n} ${unit} scored differently`;
   };
 
@@ -314,7 +325,7 @@
     }
     if (c && (!c.evidence.frozen || c.verdict === "untested" || (card !== "memory_routing" && !c.evidence.in_use))) {
       out.push(
-        h("button", { class: "btn btn-sm", type: "button", onclick: (ev) => runJob(`/api/finetune/models/${card}/compare`, { run_id: c.run_id }, ev.target, note, "Scoring on the test examples…", done) }, card === "memory_routing" ? "Score on its test examples" : "Compare with the model in use"),
+        h("button", { class: "btn btn-sm", type: "button", onclick: (ev) => runJob(`/api/finetune/models/${card}/compare`, { run_id: c.run_id }, ev.target, note, "Scoring on the test examples…", done) }, card === "memory_routing" ? "Score on its test examples" : card === "memory_manager" ? "Score it, its base and the manager in use" : "Compare with the model in use"),
       );
     }
     return out;
@@ -451,7 +462,7 @@
 
   function newForm() {
     const tasks = S.overview.tasks || [];
-    const groups = [["decision", "Decision model (System One)"], ["embedding", "Embedding model"], ["reranker", "Reranker"]];
+    const groups = [["decision", "Decision model (System One)"], ["embedding", "Embedding model"], ["reranker", "Reranker"], ["manager", "Memory manager (small language model)"]];
     const pick = h("select", { name: "task" }, groups.map(([kind, label]) => h("optgroup", { label }, tasks.filter((t) => t.kind === kind).map((t) => h("option", { value: `${t.kind}:${t.task}` }, t.title)))));
     const describe = h("p", { class: "form-note" });
     const name = h("input", { name: "name", maxlength: 120 });
@@ -572,7 +583,7 @@
     const adv = (key, label) => h("button", { type: "button", class: "ft-adv-btn", "aria-current": S.tab === key ? "step" : null, onclick: () => setTab(key) }, label);
     fill(nav,
       h("div", { class: "ft-steps-row" }, steps),
-      h("div", { class: "ft-adv" }, h("span", { class: "ft-muted" }, "Advanced:"), adv("task", d.kind === "decision" ? "Question and options" : "Query instruction"), adv("format", "Model input format")),
+      h("div", { class: "ft-adv" }, h("span", { class: "ft-muted" }, "Advanced:"), adv("task", d.kind === "manager" ? "Prompts and operations" : d.kind === "decision" ? "Question and options" : "Query instruction"), adv("format", "Model input format")),
     );
   }
 
@@ -585,7 +596,7 @@
     const stats = h(
       "div",
       { class: "ft-stats" },
-      h("span", {}, `${KIND[d.kind]} · ${taskTitle(d)}`),
+      h("span", {}, KIND[d.kind] === taskTitle(d) ? KIND[d.kind] : `${KIND[d.kind]} · ${taskTitle(d)}`),
       h("span", {}, h("b", {}, c.total), " examples"),
       d.test_set
         ? h("span", {}, "only scored on, never trained on")
@@ -645,6 +656,7 @@
 
   // -- data tab ----------------------------------------------------------------
   function labelBars() {
+    if (S.dataset.kind === "manager") return M.scenarioBars();
     const q = question();
     const labels = S.dataset.labels || {};
     if (!q || !Object.keys(labels).length) return null;
@@ -675,6 +687,31 @@
   function renderData() {
     const d = S.dataset;
     const tab = document.getElementById("ft-tab");
+    if (d.kind === "manager") {
+      // The counts are redrawn in place, so a form's own message stays.
+      const counts = h("div", {});
+      const drawCounts = () => {
+        const sources = Object.entries(S.dataset.sources || {}).map(([k, v]) => `${k} ${v}`).join(" · ");
+        fill(counts, labelBars() || h("div", {}, h("h3", {}, "Examples per scenario"), h("p", { class: "ft-muted" }, "No examples yet.")), sources ? h("p", { class: "ft-muted" }, `Sources: ${sources}`) : null);
+      };
+      const after = async () => {
+        await reloadDataset();
+        await refreshOverview();
+        if (S.tab !== "data" || !S.dataset || S.dataset.dataset_id !== d.dataset_id) return;
+        drawCounts();
+        loadExamples();
+      };
+      drawCounts();
+      fill(tab,
+        h("div", { class: "ft-grid2" },
+          M.generatePanel(after),
+          h("section", { class: "ft-panel" }, counts, M.addExampleForm(after))),
+        M.callsPanel(after),
+        h("section", { class: "ft-panel", id: "ft-examples" }),
+      );
+      loadExamples();
+      return;
+    }
     const retrievalLike = d.kind !== "decision" || d.task === "relevance";
     const teacher = `${S.overview.teacher.provider}/${S.overview.teacher.model}`;
     const genStatus = h("div", { class: "ft-progress", hidden: true });
@@ -857,7 +894,7 @@
   }
 
   // A retrieval example (question, memory, look-alikes) is taller than a state.
-  const pageSize = () => (S.dataset && S.dataset.kind === "decision" && S.dataset.task !== "relevance" ? 50 : 25);
+  const pageSize = () => (S.dataset && S.dataset.kind === "manager" ? 15 : S.dataset && S.dataset.kind === "decision" && S.dataset.task !== "relevance" ? 50 : 25);
 
   async function loadExamples() {
     const box = document.getElementById("ft-examples");
@@ -948,6 +985,10 @@
     const tab = document.getElementById("ft-tab");
     const d = S.dataset;
     const note = h("span", { class: "ft-muted" });
+    if (d.kind === "manager") {
+      fill(tab, M.contractPanel());
+      return;
+    }
     if (d.kind !== "decision") {
       const input = autosize(h("textarea", { class: "ft-instructions", value: d.spec.instruction || "" }));
       fill(tab, h("section", { class: "ft-panel" }, h("h2", {}, "Query instruction"), h("p", { class: "ft-muted" }, "Instruction-tuned embedders (Qwen3-Embedding) read this before each query. EmbeddingGemma uses its own trained search prompt."), input, h("div", { class: "ft-actions" }, h("button", { class: "btn btn-primary", type: "button", disabled: readOnly, onclick: async () => { try { await api(`/api/finetune/datasets/${d.dataset_id}`, { method: "PATCH", body: { spec: { ...d.spec, instruction: input.value } } }); say(note, "Saved."); await reloadDataset(); } catch (error) { say(note, error.message, true); } } }, "Save"), note)));
@@ -996,14 +1037,16 @@
   function baseSelect(kind, value) {
     const options = S.overview.base_models.filter((m) => m.kinds.includes(kind));
     const select = h("select", { name: "base_model" }, options.map((m) => h("option", { value: m.model_id, title: m.notes }, `${m.label} · ${m.params}${m.backbone === "lm" ? " · small LM" : ""}`)));
+    const recommended = options.find((m) => (m.recommended || []).includes(kind));
     if (value) select.value = value;
+    else if (recommended) select.value = recommended.model_id;
     return select;
   }
 
   function renderFormat() {
     const tab = document.getElementById("ft-tab");
     const d = S.dataset;
-    const formats = d.kind === "decision" ? [["", "The base model's own"], ["systemone", "System One / typed-decisions (Unsloth, /v1/systemone)"], ["jevembed", "JevEmbed (embedding backbone)"], ["chat", "Chat prompt (small-LM backbone)"], ["memorizz", "MemoRizz records"]] : [["", "The base model's own"], ["sentence-transformers", "Sentence Transformers (anchor, positive, negative)"], ["cross-encoder", "Cross-encoder pairs (query, passage, label)"], ["memorizz", "MemoRizz records"]];
+    const formats = d.kind === "manager" ? [["", "The base model's own"], ["chat", "Prompt and completion (TRL, Unsloth, Liquid's trainers)"], ["memorizz", "MemoRizz records"]] : d.kind === "decision" ? [["", "The base model's own"], ["systemone", "System One / typed-decisions (Unsloth, /v1/systemone)"], ["jevembed", "JevEmbed (embedding backbone)"], ["chat", "Chat prompt (small-LM backbone)"], ["memorizz", "MemoRizz records"]] : [["", "The base model's own"], ["sentence-transformers", "Sentence Transformers (anchor, positive, negative)"], ["cross-encoder", "Cross-encoder pairs (query, passage, label)"], ["memorizz", "MemoRizz records"]];
     const base = baseSelect(d.kind);
     const format = h("select", {}, formats.map(([v, l]) => h("option", { value: v }, l)));
     const out = h("div", {});
@@ -1033,7 +1076,7 @@
         h(
           "div",
           { class: "ft-actions" },
-          h("button", { class: "btn", type: "button", onclick: () => download(`/api/finetune/datasets/${d.dataset_id}/export?${new URLSearchParams({ format: format.value || (d.kind === "decision" ? "systemone" : d.kind === "reranker" ? "cross-encoder" : "sentence-transformers"), base_model: base.value })}`, "finetune.jsonl").catch((e) => say(note, e.message, true)) }, "Download accepted examples (JSONL)"),
+          h("button", { class: "btn", type: "button", onclick: () => download(`/api/finetune/datasets/${d.dataset_id}/export?${new URLSearchParams({ format: format.value || (d.kind === "manager" ? "chat" : d.kind === "decision" ? "systemone" : d.kind === "reranker" ? "cross-encoder" : "sentence-transformers"), base_model: base.value })}`, "finetune.jsonl").catch((e) => say(note, e.message, true)) }, "Download accepted examples (JSONL)"),
           note,
         ),
         out,
@@ -1057,7 +1100,7 @@
   function curvesFromEvents(run, events) {
     const phase = (name) => (events.find((e) => e.type === "eval" && e.data.phase === name) || { data: { metrics: {} } }).data.metrics;
     return {
-      metric: run.kind === "decision" && run.task !== "relevance" ? "accuracy" : "ndcg@10",
+      metric: primaryMetric(run),
       steps: events.filter((e) => e.type === "step").map((e) => e.data),
       total_steps: run.progress && run.progress.total,
       validation: events.filter((e) => e.type === "eval" && e.data.phase === "validation").map((e) => ({ epoch: e.data.epoch, step: e.data.step, metrics: e.data.metrics || {} })),
@@ -1136,6 +1179,8 @@
         return select;
       };
       const labels = Object.entries(sm.labels || {}).filter(([k]) => k);
+      const managed = d.kind === "manager";
+      const labelled = d.kind === "decision" || managed;
       fill(panel,
         h("div", { class: "ft-panel-head" }, h("h2", {}, "The data it trained on"), h("span", { class: "ft-muted" }, `${run.label}'s own snapshot, taken when it started`)),
         h("div", { class: "ft-data-summary" },
@@ -1143,10 +1188,10 @@
           replayed.length ? h("span", {}, "including ", replayed.map(([n, c]) => `${c} replayed from “${n}”`).join(", ")) : null,
           h("span", { class: "ft-muted" }, `“${data.dataset_name}” has changed since: ${data.since.added} added, ${data.since.removed} removed`)),
         labels.length
-          ? h("details", { class: "ft-advanced" }, h("summary", {}, `Examples per option (${labels.length})`),
+          ? h("details", { class: "ft-advanced" }, h("summary", {}, `Examples per ${managed ? "scenario" : "option"} (${labels.length})`),
               h("div", { class: "ft-table-wrap" }, h("table", { class: "ft-metrics" },
-                h("thead", {}, h("tr", {}, h("th", {}, "Option"), h("th", {}, "Train"), h("th", {}, "Validation"), h("th", {}, "Test"))),
-                h("tbody", {}, labels.sort((a, b) => (b[1].train || 0) - (a[1].train || 0)).map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, v.train || 0), h("td", {}, v.validation || 0), h("td", {}, v.test || 0)))))))
+                h("thead", {}, h("tr", {}, h("th", {}, managed ? "Scenario" : "Option"), h("th", {}, "Train"), h("th", {}, "Validation"), h("th", {}, "Test"))),
+                h("tbody", {}, labels.sort((a, b) => (b[1].train || 0) - (a[1].train || 0)).map(([k, v]) => h("tr", {}, h("td", {}, managed ? M.scenarioTitle(k) : k), h("td", {}, v.train || 0), h("td", {}, v.validation || 0), h("td", {}, v.test || 0)))))))
           : null,
         h("div", { class: "ft-actions ft-toolbar" },
           pick("split", "Split", [["", "All splits"], ["train", "Train"], ["validation", "Validation"], ["test", "Test"]]),
@@ -1154,11 +1199,11 @@
           h("span", { class: "ft-muted" }, `${data.total} example${data.total === 1 ? "" : "s"}`)),
         data.rows.length
           ? h("div", { class: "ft-table-wrap" }, h("table", { class: "ft-table" },
-              h("thead", {}, h("tr", {}, h("th", {}, "Split"), d.kind === "decision" ? h("th", {}, "Label") : null, h("th", {}, "Example"))),
+              h("thead", {}, h("tr", {}, h("th", {}, "Split"), labelled ? h("th", {}, managed ? "Scenario" : "Label") : null, h("th", {}, "Example"))),
               h("tbody", {}, data.rows.map((r) => h("tr", {},
                 h("td", {}, r.split, r.replayed_from ? h("div", { class: "ft-replay", title: `Replayed from “${r.replayed_from}”` }, "replayed") : null),
-                d.kind === "decision" ? h("td", {}, r.label) : null,
-                h("td", { class: "ft-text" }, r.state !== undefined ? clampText(r.state) : exampleCell({ input: { query: r.query, positive: r.positive, negatives: r.negatives } })))))))
+                labelled ? h("td", {}, managed ? M.scenarioTitle(r.label) : r.label) : null,
+                h("td", { class: "ft-text" }, managed ? M.exampleCell({ input: r, label: { operations: r.operations } }) : r.state !== undefined ? clampText(r.state) : exampleCell({ input: { query: r.query, positive: r.positive, negatives: r.negatives } })))))))
           : h("p", { class: "ft-muted" }, "No examples match."),
         data.total > data.rows.length ? h("button", { class: "btn btn-sm", type: "button", onclick: () => { state.limit += 25; load(); } }, `Show 25 more (${data.total - data.rows.length} left)`) : null,
       );
@@ -1182,6 +1227,19 @@
     );
   }
 
+  // The line over a run's progress bar: the step while it trains, what it
+  // is doing while it scores or saves, how long it took once it is over.
+  function progressText(run, p, eta) {
+    const over = !["running", "queued"].includes(run.status);
+    if (over) {
+      const seconds = (Date.parse(run.finished_at) - Date.parse(run.started_at)) / 1000;
+      const took = seconds > 0 ? (seconds >= 90 ? ` in ${Math.round(seconds / 60)} min` : ` in ${Math.round(seconds)} s`) : "";
+      return run.status === "succeeded" ? `Trained${took}` : `${run.status[0].toUpperCase()}${run.status.slice(1)}${took ? " after" + took.slice(3) : ""}`;
+    }
+    if (p.step && !/^(Scoring|Saving)/.test(p.message || "")) return `Step ${p.step} of ${p.total} · loss ${fmt(p.loss, 4)} ${eta ? "· " + eta : ""}`;
+    return p.message || "Starting…";
+  }
+
   const runOption = (r, metric) => `${r.label}${r.lineage ? ` (${r.lineage})` : ""} · ${r.short_base} · ${metricValue(metric, (r.metrics_after || {})[metric])}`;
 
   async function renderTrain() {
@@ -1199,7 +1257,10 @@
     const finished = allRuns.filter((r) => r.kind === d.kind && r.status === "succeeded" && jobOf(r) === jobOf(d));
     const baseLabel = h("label", { class: "ft-wide" }, "Base model", base);
     const startFrom = h("select", { name: "from_run" }, h("option", { value: "" }, "The base model (a fresh start)"), finished.map((r) => h("option", { value: r.run_id }, `Continue ${runOption(r, metric)}`)));
-    startFrom.onchange = () => { baseLabel.hidden = !!startFrom.value; };
+    startFrom.onchange = () => {
+      baseLabel.hidden = !!startFrom.value;
+      if (d.kind === "manager") M.onParent(startFrom.form, !!startFrom.value);
+    };
     const replayable = (S.overview.datasets || []).filter((x) => x.kind === d.kind && x.dataset_id !== d.dataset_id && !x.test_set && sameJob(x, d));
     const share = h("label", { hidden: true }, "Share of it", h("input", { type: "number", name: "replay_fraction", min: 0.1, max: 1, step: 0.1, value: 0.5 }));
     const replaySelect = h("select", { name: "replay" }, h("option", { value: "" }, "None"), replayable.map((x) => h("option", { value: x.dataset_id }, `${x.name} (${x.counts.split.train || 0} train)`)));
@@ -1212,8 +1273,8 @@
         onsubmit: async (event) => {
           event.preventDefault();
           const f = event.target.elements;
-          const params = { epochs: Number(f.epochs.value), batch_size: Number(f.batch_size.value), learning_rate: Number(f.learning_rate.value), max_length: Number(f.max_length.value) };
-          if (f.lora_r) params.lora_r = Number(f.lora_r.value);
+          const params = d.kind === "manager" ? M.trainParams(f) : { epochs: Number(f.epochs.value), batch_size: Number(f.batch_size.value), learning_rate: Number(f.learning_rate.value), max_length: Number(f.max_length.value) };
+          if (d.kind !== "manager" && f.lora_r) params.lora_r = Number(f.lora_r.value);
           const replay = f.replay.value ? [{ dataset_id: f.replay.value, fraction: Number(f.replay_fraction.value) }] : null;
           const button = event.target.querySelector("button[type=submit]");
           await busy(button, async () => {
@@ -1238,8 +1299,8 @@
       h(
         "details",
         { class: "ft-advanced" },
-        h("summary", {}, "Advanced settings"),
-        h(
+        h("summary", {}, d.kind === "manager" ? "Training configuration" : "Advanced settings"),
+        d.kind === "manager" ? M.trainFields() : h(
           "div",
           { class: "ft-row" },
           h("label", {}, "Trainer", h("select", { name: "backend" }, h("option", { value: "auto" }, "Automatic"), h("option", { value: "local" }, "This machine (PEFT)"), h("option", { value: "unsloth", disabled: !S.overview.environment.unsloth.available }, "Unsloth (NVIDIA)"))),
@@ -1251,7 +1312,7 @@
         ),
       ),
       h("div", { class: "ft-actions" }, h("button", { class: "btn btn-primary", type: "submit", disabled: readOnly || !S.overview.environment.ready }, "Start training"), note),
-      h("p", { class: "ft-muted" }, "Trains on the accepted train examples, checks validation each epoch, and scores the test examples before and after. It keeps running if you close this page."),
+      h("p", { class: "ft-muted" }, d.kind === "manager" ? "Trains on the accepted train examples, has the model answer validation examples each epoch and the test examples before and after. LFM3 1.7B is a 3.4 GB download the first time; on an Apple GPU 1,600 examples take about an hour. It keeps running if you close this page." : "Trains on the accepted train examples, checks validation each epoch, and scores the test examples before and after. It keeps running if you close this page."),
     );
     const runsBox = h("div", { class: "ft-run-list" });
     const live = h("section", { class: "ft-panel", id: "ft-live" });
@@ -1313,7 +1374,7 @@
     const titleBox = h("h2", {}, `${run.label} · ${run.short_base}`, run.lineage ? h("span", { class: "ft-muted ft-lineage" }, ` ${run.lineage}`) : null);
     fill(live,
       h("div", { class: "ft-panel-head" }, titleBox, h("span", { class: "ft-actions" }, statusPill(run.status), h("span", { class: "ft-muted" }, `${run.backbone} · ${run.backend}${run.device ? " · " + run.device : ""}`), rename)),
-      h("div", { class: "ft-progress" }, h("span", {}, p.step ? `Step ${p.step} of ${p.total} · loss ${fmt(p.loss, 4)} ${eta ? "· " + eta : ""}` : p.message || "Starting…"), h("div", { class: "ft-progress-track" }, h("div", { class: "ft-progress-fill", style: `width:${run.status === "succeeded" ? 100 : done}%` }))),
+      h("div", { class: "ft-progress" }, h("span", {}, progressText(run, p, eta)), h("div", { class: "ft-progress-track" }, h("div", { class: "ft-progress-fill", style: `width:${run.status === "succeeded" ? 100 : done}%` }))),
       run.error ? h("p", { class: "ft-down" }, run.error) : null,
       curveCharts(curvesFromEvents(run, S.events)),
       run.status === "succeeded" ? h("ul", { class: "ft-notes", id: "ft-live-notes" }) : null,
@@ -1398,6 +1459,7 @@
       caption(v, v.card || jobOf(S.dataset)),
       verdictLine(v),
       speedLine(v, done),
+      v.card === "memory_manager" && !v.in_use ? M.gatePanel(run, done) : null,
       v.card
         ? h("div", { class: "ft-actions" }, swapButtons(v.card, v, false, note, done), note)
         : h("p", { class: "ft-muted" }, "This task has no slot in MemoRizz's memory layer; use the model from Python or the CLI (see Use it below)."),
@@ -1410,7 +1472,7 @@
     const after = run.metrics_after || {};
     const counts = (run.progress && run.progress.counts) || {};
     const scored = before.count ?? before.queries ?? counts.test ?? counts.validation;
-    const keys = ["accuracy", "macro_f1", "ndcg@10", "mrr@10", "recall@1", "recall@5", "recall@10", "map", "ece", "nll", "brier", "order_flip_rate"].filter((k) => k in before || k in after);
+    const keys = ["ops_exact", "content_f1", "date_exact", "schema_valid", "json_valid", "accuracy", "macro_f1", "ndcg@10", "mrr@10", "recall@1", "recall@5", "recall@10", "map", "ece", "nll", "brier", "order_flip_rate"].filter((k) => k in before || k in after);
     const metrics = h(
       "table",
       { class: "ft-metrics" },
@@ -1460,7 +1522,7 @@
       "section",
       { class: "ft-panel" },
       h("h2", {}, "Training report"),
-      h("p", { class: "ft-muted" }, `Scored when it trained, on ${scored ?? "the"} test ${d.kind === "decision" ? "examples" : "questions"} it never saw${counts.train ? ` (trained on ${counts.train})` : ""}. Small test sets swing a lot; add data for a firmer comparison.`),
+      h("p", { class: "ft-muted" }, `Scored when it trained, on ${scored ?? "the"} test ${d.kind === "decision" || d.kind === "manager" ? "examples" : "questions"} it never saw${counts.train ? ` (trained on ${counts.train})` : ""}. Small test sets swing a lot; add data for a firmer comparison.`),
       h("div", { class: "ft-table-wrap" }, metrics),
       h("p", { class: "ft-muted", id: "ft-train-sig" }),
       // Runs trained before the base was calibrated too record no temperature.
@@ -1468,6 +1530,7 @@
         ? h("p", { class: "ft-muted" }, "Trained before its starting point was calibrated: the changes in surprise, probability error and the confidence gap partly come from calibrating only the trained model. Accuracy is unaffected.")
         : null,
       confusion,
+      d.kind === "manager" ? M.scenarioReport(run) : null,
     );
   }
 
@@ -1478,6 +1541,7 @@
       memory_routing: ["Swap it in (above) and writes that ask for memory_type \"auto\" go where it decides.", "Python: ft.route(text) · CLI: memorizz finetune route \"…\" · MCP: memorizz_finetune_decide"],
       embedding: ["Swap it in (above): MemoRizz switches its embedding model and re-embeds every stored memory. Swap back the same way.", `CLI: memorizz finetune swap embedding ${run.run_id}`],
       reranking: ["Swap it in (above): recall and search rescore what vector search found.", `CLI: memorizz finetune swap reranking ${run.run_id} · Python: ft.rank(run_id, query, passages)`],
+      memory_manager: M.useText(run),
       other: ["Ask it directly from Python or the CLI.", `Python: ft.decide("${run.run_id}", state) · CLI: memorizz finetune decide ${run.run_id} "…"`],
     }[job];
     return h(
@@ -1547,7 +1611,7 @@
       fill(modelPick,
         versions.map((r) => h("option", { value: `run:${r.run_id}` }, `${r.label}${r.lineage ? ` (${r.lineage})` : ""} · ${r.short_base}`)),
         bases.map((b) => h("option", { value: `base:${b}` }, `${b.split("/").pop()}, untrained`)),
-        d.kind === "decision" ? h("option", { value: "jev:jev-latest", disabled: !S.overview.jev_available }, "Jev, zero-shot (TypeSafe)") : h("option", { value: "in_use:" }, "The setup in use now"),
+        d.kind === "manager" ? null : d.kind === "decision" ? h("option", { value: "jev:jev-latest", disabled: !S.overview.jev_available }, "Jev, zero-shot (TypeSafe)") : h("option", { value: "in_use:" }, "The setup in use now"),
       );
       if (keepPick) modelPick.value = keepPick;
       const ids = new Set(sets.map((x) => x.dataset_id));
@@ -1588,6 +1652,7 @@
   }
 
   function tryIt(run) {
+    if (run.kind === "manager") return M.tryIt(run);
     const out = h("div", { class: "ft-probs" });
     const isPointwiseDecision = run.kind === "decision" && run.task !== "relevance";
     if (isPointwiseDecision) {

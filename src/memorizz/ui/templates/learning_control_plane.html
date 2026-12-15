@@ -3,7 +3,7 @@
 {% from '_learning_tabs.html' import learning_tabs %}
 
 {% block title %}Learning control plane - Memorizz{% endblock %}
-{% block head %}<link rel="stylesheet" href="/static/css/pages/learning-control-plane.css?v=11">{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/pages/learning-control-plane.css?v=12">{% endblock %}
 
 {% block content %}
 {#- Links out of an event: its trace, and the exact scope its compile stream covers. -#}
@@ -396,6 +396,73 @@
     </div>
     {% endif %}
 </details>
+{% if selected_agent_id and manager %}
+{% set mact = action if action and action.kind == 'manager-answered' else none %}
+<details class="panel lcp-consolidation lcp-fold" id="memory-manager" aria-labelledby="lcp-manager-title"{% if manager.questions or mact %} open{% endif %}>
+    <summary class="lcp-fold-summary">
+        <span class="lcp-fold-heading">
+            <h2 class="panel-title" id="lcp-manager-title">Memory manager</h2>
+            <span class="lcp-fold-hint">A small model that writes this agent's memory operations: what to store, change, forget or ask you about.</span>
+        </span>
+        {% if manager.questions %}<span class="pill pill--warning">{{ manager.questions|length }} question{{ '' if manager.questions|length == 1 else 's' }} for you</span>{% endif %}
+        <span class="pill" title="Set on the agent's form, under Memory models">{{ manager.label or 'No manager now' }}</span>
+    </summary>
+    <p class="panel-description">{% if manager.label %}<strong>{{ manager.label }}</strong> reads {% if manager.turns %}each turn after the reply{% endif %}{% if manager.turns and manager.consolidation %} and {% endif %}{% if manager.consolidation %}the user's stored memories when consolidation runs{% endif %}, and writes operations that MemoRizz checks before it carries them out: an operation naming an unknown memory, a second change to one memory, or a fact the message does not support is skipped. When its reply cannot be used, the background model does the work. Nothing is deleted.{% else %}This agent has no memory manager now; these are from when it had one.{% endif %}</p>
+    {% if manager.problem %}<p class="form-note lcp-note">It cannot run on this machine now ({{ manager.problem }}), so the background model extracts facts.</p>{% endif %}
+
+    {% if manager.questions %}
+    <h3 class="lcp-subtitle">Questions for you</h3>
+    <p class="panel-description">A message disagreed with a stored memory without saying anything had changed, so nothing was written.</p>
+    <ul class="lcp-manager-questions">
+        {% for q in manager.questions %}
+        <li>
+            <p class="lcp-manager-q"><strong>{{ q.question }}</strong></p>
+            <dl class="lcp-manager-facts">
+                <div><dt>Stored</dt><dd>{{ q.memory.content if q.memory else '' }}</dd></div>
+                <div><dt>The user said</dt><dd>“{{ q.said }}”</dd></div>
+            </dl>
+            {% if not ui_read_only %}
+            <form method="post" action="/learning-control-plane/manager-answer" class="lcp-manager-answer">
+                <input type="hidden" name="agent_id" value="{{ selected_agent_id }}"><input type="hidden" name="memory_id" value="{{ memory_id }}"><input type="hidden" name="user_id" value="{{ user_id }}"><input type="hidden" name="thread_id" value="{{ thread_id }}">
+                <input type="hidden" name="question_id" value="{{ q.question_id }}">
+                <label for="mq-{{ loop.index }}">The memory should say<input id="mq-{{ loop.index }}" name="content" autocomplete="off" placeholder="For example: Lives in Glasgow (previously Leeds)"></label>
+                <button class="btn btn-sm btn-primary" type="submit" name="answer" value="replace" title="Replaces the stored memory with this text; the old value stays in its history">Replace the memory</button>
+                <button class="btn btn-sm" type="submit" name="answer" value="keep" title="Closes the question; the stored memory stays">Keep it as it is</button>
+            </form>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if manager.calls %}
+    <h3 class="lcp-subtitle">Latest calls</h3>
+    <div class="table-scroll">
+        <table class="data-table lcp-compact">
+            <thead><tr><th>When</th><th>It read</th><th>What it wrote</th></tr></thead>
+            <tbody>
+                {% for call in manager.calls %}
+                <tr>
+                    <td class="mono" title="{{ call.created_at }}">{{ (call.created_at or '')[:16]|replace('T', ' ') }}</td>
+                    <td>{% if call.task == 'consolidate' %}<em>The user's stored memories</em>{% else %}“{{ call.said }}”{% endif %}</td>
+                    <td>
+                        {% if not call.valid %}<span class="pill pill--warning">reply not usable</span> <small>the background model did this one</small>
+                        {% else %}
+                        {% for item in call.operations %}
+                        <div class="lcp-manager-op{% if item.status != 'applied' %} is-skipped{% endif %}"><span class="pill">{{ item.op.op }}</span> {{ item.op.content or item.op.question or item.op.id or (item.op.ids|join(' + ') if item.op.ids else '') }}{% if item.status != 'applied' and item.reason %} <small>skipped: {{ item.reason }}</small>{% elif item.reason %} <small>{{ item.reason }}</small>{% endif %}</div>
+                        {% endfor %}
+                        {% endif %}
+                        {% if call.corrected %}<small>corrected by a person</small>{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="panel-description">Every call, with its full reply, is on the <a href="/fine-tuning">Fine-tuning page</a>: correct one there and it becomes a training example for the next version.</p>
+    {% endif %}
+</details>
+{% endif %}
 {% if persona_learning and persona_learning.has_persona %}
 {% set pl = persona_learning %}
 {% set pl_sched = pl.schedule %}

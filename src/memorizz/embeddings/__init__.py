@@ -82,6 +82,32 @@ class BaseEmbeddingProvider(ABC):
             Default model identifier
         """
 
+    def get_provider_info(self) -> Dict[str, Any]:
+        """Describe this provider the way :class:`EmbeddingManager` does.
+
+        A store handed a provider object reads this, so a provider used
+        without a manager around it still says what it is.
+        """
+        return {
+            "provider": _provider_name(self),
+            "model": self.get_default_model(),
+            "dimensions": self.get_dimensions(),
+            "config": {
+                key: value
+                for key, value in (self.config or {}).items()
+                if key not in _SECRET_CONFIG_KEYS
+            },
+        }
+
+
+def _provider_name(provider: Any) -> str:
+    """The provider's name: a built-in one's short name, else its class."""
+    module = type(provider).__module__ or ""
+    for member in EmbeddingProvider:
+        if f".embeddings.{member.value}" in module:
+            return member.value
+    return type(provider).__name__
+
 
 class EmbeddingManager:
     """
@@ -120,6 +146,26 @@ class EmbeddingManager:
         # (semantic cache, episodic recall, KB recall, toolbox, entity search).
         self._embedding_cache: "OrderedDict[str, List[float]]" = OrderedDict()
         self._embedding_cache_lock = threading.Lock()
+
+    @classmethod
+    def from_provider(cls, provider: BaseEmbeddingProvider) -> "EmbeddingManager":
+        """Wrap a provider object that was built by hand.
+
+        ``OracleConfig(embedding_provider=HuggingFaceEmbeddingProvider(...))``
+        lands here, so the object gets the manager's memo, batching and
+        query-marking like one made from a provider name.
+        """
+        manager = cls.__new__(cls)
+        name = _provider_name(provider)
+        try:
+            manager.provider_type = EmbeddingProvider(name)
+        except ValueError:
+            manager.provider_type = name
+        manager.config = dict(getattr(provider, "config", None) or {})
+        manager._provider = provider
+        manager._embedding_cache = OrderedDict()
+        manager._embedding_cache_lock = threading.Lock()
+        return manager
 
     def _create_provider(self) -> BaseEmbeddingProvider:
         """Create and return the appropriate embedding provider instance."""
@@ -259,7 +305,7 @@ class EmbeddingManager:
             Provider information including type, model, and dimensions
         """
         return {
-            "provider": self.provider_type.value,
+            "provider": getattr(self.provider_type, "value", self.provider_type),
             "model": self.get_default_model(),
             "dimensions": self.get_dimensions(),
             # Logged when a store starts; keys stay out of it.
@@ -337,12 +383,25 @@ def set_global_embedding_manager(manager: EmbeddingManager) -> EmbeddingManager:
     module-level helpers in sync with the configured provider.
     """
     global _global_embedding_manager
+    manager = as_embedding_manager(manager)
     _global_embedding_manager = manager
+    describe = getattr(manager, "get_provider_info", None)
     logger.info(
         "Set global embedding provider: %s",
-        manager.get_provider_info(),
+        describe() if callable(describe) else type(manager).__name__,
     )
     return manager
+
+
+def as_embedding_manager(provider: Any) -> Any:
+    """Return ``provider`` ready for use as an embedding manager.
+
+    A built-in provider object is wrapped in a manager; a manager, or an
+    embedder of the caller's own, is returned as it is.
+    """
+    if isinstance(provider, BaseEmbeddingProvider):
+        return EmbeddingManager.from_provider(provider)
+    return provider
 
 
 def configure_embeddings(

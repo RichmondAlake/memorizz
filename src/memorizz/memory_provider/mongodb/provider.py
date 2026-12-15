@@ -886,8 +886,10 @@ class MongoDBProvider(
                 )
                 raise
         else:
-            # Assume it's already an EmbeddingManager instance
-            return config.embedding_provider
+            # A manager, or a provider object to put one around.
+            from ...embeddings import as_embedding_manager
+
+            return as_embedding_manager(config.embedding_provider)
 
     def _ensure_vector_index_for_collection(
         self, collection, collection_name: str, memory_store: bool = False

@@ -878,7 +878,122 @@ def _memory_model_form_values(agent: Any) -> Dict[str, Any]:
             getattr(agent, "decision_model", None)
         ),
         "decision_features": _decision_features_on(agent),
+        **_memory_manager_form_values(getattr(agent, "memory_manager", None)),
     }
+
+
+#: The select's value for "a model folder": the path is its own field.
+MANAGER_FOLDER = "folder"
+
+
+def _memory_manager_form_values(value: Any) -> Dict[str, str]:
+    """The memory-manager select and its folder field, as the form writes
+    them: "" none, "finetuned" the manager in use, "finetuned:<run id>",
+    "folder" with the path beside it; a manager set in code (a provider or
+    a function) keeps its own name."""
+    from ...memory_manager import ACTIVE, MemoryManagerConfig
+
+    try:
+        config = MemoryManagerConfig.from_value(value)
+    except (TypeError, ValueError):
+        config = None
+    if config is None:
+        return {"memory_manager": "", "memory_manager_folder": ""}
+    if config.backend == "local":
+        return {
+            "memory_manager": MANAGER_FOLDER,
+            "memory_manager_folder": str(config.model or ""),
+        }
+    if config.backend == "finetuned":
+        choice = (
+            "finetuned"
+            if config.model in (None, ACTIVE)
+            else f"finetuned:{config.model}"
+        )
+        return {"memory_manager": choice, "memory_manager_folder": ""}
+    return {"memory_manager": f"code:{config.label}", "memory_manager_folder": ""}
+
+
+def _memory_manager_value(
+    value: Optional[str], folder: Optional[str], existing: Any = None
+) -> Any:
+    """The memory manager to save: None is none. One set in code (an LLM
+    provider or a function) is not on the form, and stays as saved."""
+    from ...memory_manager import MemoryManagerConfig
+
+    if value is None:  # an older form without the select keeps what it had
+        return existing
+    text = _to_text(value).strip()
+    if not text:
+        return None
+    if text.startswith("code:"):
+        return existing
+    if text == MANAGER_FOLDER:
+        path = _to_text(folder).strip()
+        if not path:
+            raise ValueError(
+                "Memory manager: give the folder of the model, or choose another option"
+            )
+        text = f"local:{path}"
+    config = MemoryManagerConfig.from_value(text)
+    return config.to_dict() if config else None
+
+
+def _memory_manager_groups(
+    runs: List[Dict[str, Any]], provider: Any, current: str = ""
+) -> List[Dict[str, Any]]:
+    """Options for the memory-manager select: none, the manager in use on
+    the Fine-tuning page, each manager fine-tuned in this store, a folder."""
+    from ...memory_manager import active_record
+
+    in_use = None
+    if provider is not None:
+        try:
+            in_use = active_record(provider)
+        except Exception:
+            in_use = None
+    tuned = [
+        {
+            "value": f"finetuned:{run['run_id']}",
+            "label": f"{run.get('label') or run.get('run_id')} "
+            f"({_to_text(run.get('run_id'))[:8]})",
+        }
+        for run in runs
+        if run.get("kind") == "manager"
+    ]
+    named = next(
+        (
+            option["label"]
+            for option in tuned
+            if in_use and option["value"] == f"finetuned:{in_use.get('run_id')}"
+        ),
+        None,
+    )
+    groups = [
+        {
+            "label": None,
+            "options": [
+                {"value": "", "label": "None: the background model extracts facts"},
+                {
+                    "value": "finetuned",
+                    "label": "The fine-tuned manager in use"
+                    + (f" (now {named})" if named else " (none swapped in yet)"),
+                },
+                {"value": MANAGER_FOLDER, "label": "A model folder on this machine…"},
+            ],
+        }
+    ]
+    if tuned:
+        groups.append({"label": "Fine-tuned in this store", "options": tuned})
+    values = {option["value"] for group in groups for option in group["options"]}
+    if current and current not in values:
+        label = (
+            f"Set in code: {current[5:]}" if current.startswith("code:") else current
+        )
+        groups.append(
+            {"label": "Current", "options": [{"value": current, "label": label}]}
+        )
+    return groups
 
 
 #: What a decision model can answer for an agent, as the form offers it:
@@ -932,6 +1047,81 @@ def _decision_features_on(agent: Any) -> List[str]:
         ),
     }
     return [key for key, _label in DECISION_FEATURES if switches.get(key)]
+
+
+#: The decision features in a few words, for a page that lists the ones an
+#: agent has switched on.
+DECISION_FEATURE_NAMES = {
+    "extraction_gate": "extraction gate",
+    "read_routing": "read routing",
+    "tool_selection": "tool selection",
+    "dedupe_writes": "dedupe",
+    "relations": "note relations",
+    "cache_verifier": "cached-answer check",
+}
+
+
+def agent_memory_models(agent: Any) -> Dict[str, Any]:
+    """The decision model and the memory manager of a saved agent, as a page
+    states them: ``{"decision": {"label", "features"} or None, "manager":
+    {"label", "title", "note"} or None}``. A feature that names its own
+    model, on an agent without one, is listed under that model."""
+    from ...decision_models import DecisionModelConfig, resolve
+    from ...memory_manager import MemoryManagerConfig
+
+    try:
+        own = DecisionModelConfig.from_value(getattr(agent, "decision_model", None))
+    except (TypeError, ValueError):
+        own = None
+    features = _decision_features_on(agent)
+    labels = [own.label] if own is not None else []
+    if own is None and features:
+        switches = {
+            **_as_dict(getattr(agent, "memory_routing", None)),
+            **{
+                "read_routing": _as_dict(getattr(agent, "retrieval_policy", None)).get(
+                    "read_routing"
+                ),
+                "tool_selection": _as_dict(getattr(agent, "context_policy", None)).get(
+                    "tool_selection"
+                ),
+                "relations": _as_dict(getattr(agent, "memory_consolidation", None)).get(
+                    "relations"
+                ),
+                "cache_verifier": _as_dict(
+                    getattr(agent, "semantic_cache_config", None)
+                ).get("verifier"),
+            },
+        }
+        for key in features:
+            try:
+                config = resolve(switches.get(key))
+            except (TypeError, ValueError):
+                config = None
+            if config is not None and config.label not in labels:
+                labels.append(config.label)
+    decision = None
+    if labels or features:
+        decision = {
+            "label": ", ".join(labels) or "automatic",
+            "features": [DECISION_FEATURE_NAMES[key] for key in features],
+        }
+
+    try:
+        config = MemoryManagerConfig.from_value(getattr(agent, "memory_manager", None))
+    except (TypeError, ValueError):
+        config = None
+    manager = None
+    if config is not None:
+        after_turns = (
+            _as_dict(getattr(agent, "memory_routing", None)).get("manager") is not False
+        )
+        manager = {
+            "label": config.label,
+            "title": str(config.model) if config.backend == "local" else "",
+            "note": "" if after_turns else "not used after turns",
+        }
+    return {"decision": decision, "manager": manager}
 
 
 def _decision_model_value(value: Optional[str], existing: Any = None) -> Any:
@@ -1099,6 +1289,7 @@ def _memory_routing_value(
             "extraction_gate",
             "gate_threshold",
             "dedupe_writes",
+            "manager",
         )
         if kept.get(key) is not None
     }
@@ -1121,6 +1312,7 @@ def _memory_model_choices(
     reranker: str = "",
     memory_routing: str = "",
     decision_model: str = "",
+    memory_manager: str = "",
 ) -> Dict[str, Any]:
     """Options for the reranker and memory-routing selects: hosted models
     (marked when their key is missing), runs fine-tuned in this store, and
@@ -1257,6 +1449,7 @@ def _memory_model_choices(
         "reranker": reranker_groups,
         "memory_routing": routing_groups,
         "decision_model": decision_groups,
+        "memory_manager": _memory_manager_groups(runs, provider, memory_manager),
         "decision_features": [
             {"value": key, "label": label} for key, label in DECISION_FEATURES
         ],
@@ -2034,6 +2227,7 @@ def _builder_context(
             form_data.get("reranker", ""),
             form_data.get("memory_routing", ""),
             form_data.get("decision_model", ""),
+            form_data.get("memory_manager", ""),
         ),
         "mcp_servers": mcp_servers,
         "mode_memory_types": {
@@ -2404,6 +2598,8 @@ async def agent_create_submit(
     memory_routing_capture: Optional[str] = Form(None),
     memory_models_form: str = Form(""),
     decision_model: Optional[str] = Form(None),
+    memory_manager: Optional[str] = Form(None),
+    memory_manager_folder: Optional[str] = Form(None),
 ):
     """Create a new agent using the configured memory provider.
 
@@ -2480,9 +2676,17 @@ async def agent_create_submit(
     if memory_models_form:  # an empty select posts nothing: it means none
         reranker, memory_routing = reranker or "", memory_routing or ""
         decision_model = decision_model or ""
+        memory_manager = memory_manager or ""
     reranker_value = _reranker_value(reranker)
     memory_routing_value = _memory_routing_value(memory_routing, memory_routing_capture)
     decision_model_value = _decision_model_value(decision_model)
+    memory_manager_error = None
+    try:
+        memory_manager_value = _memory_manager_value(
+            memory_manager, memory_manager_folder
+        )
+    except ValueError as exc:
+        memory_manager_value, memory_manager_error = None, str(exc)
     decision_features = await _decision_features_posted(request, memory_models_form)
     decision_values = _with_decision_features(
         decision_features or (),
@@ -2648,9 +2852,12 @@ async def agent_create_submit(
         else True,
         "decision_model": _to_text(decision_model).strip(),
         "decision_features": list(decision_features or ()),
+        "memory_manager": _to_text(memory_manager).strip(),
+        "memory_manager_folder": _to_text(memory_manager_folder).strip(),
         **delegation_form_ctx,
     }
 
+    error = error or memory_manager_error
     if error:
         return _render_agent_form(request, error=error, form_data=form_data)
 
@@ -2746,6 +2953,7 @@ async def agent_create_submit(
         memory_routing=memory_routing_value,
         reranker=reranker_value,
         decision_model=decision_model_value,
+        memory_manager=memory_manager_value,
         context_policy=decision_values["context_policy"],
         semantic_cache_config=decision_values["semantic_cache_config"],
         automations_enabled=automations_enabled_value,
@@ -2896,6 +3104,8 @@ async def agent_edit_submit(
     memory_routing_capture: Optional[str] = Form(None),
     memory_models_form: str = Form(""),
     decision_model: Optional[str] = Form(None),
+    memory_manager: Optional[str] = Form(None),
+    memory_manager_folder: Optional[str] = Form(None),
 ):
     """Update an existing agent."""
     if not _state["provider"]:
@@ -2992,6 +3202,17 @@ async def agent_edit_submit(
     if memory_models_form:  # an empty select posts nothing: it means none
         reranker, memory_routing = reranker or "", memory_routing or ""
         decision_model = decision_model or ""
+        memory_manager = memory_manager or ""
+    memory_manager_error = None
+    try:
+        memory_manager_value = _memory_manager_value(
+            memory_manager,
+            memory_manager_folder,
+            getattr(existing, "memory_manager", None),
+        )
+    except ValueError as exc:
+        memory_manager_value = getattr(existing, "memory_manager", None)
+        memory_manager_error = str(exc)
     reranker_value = _reranker_value(reranker, getattr(existing, "reranker", None))
     memory_routing_value = _memory_routing_value(
         memory_routing,
@@ -3195,6 +3416,8 @@ async def agent_edit_submit(
         form_override_data.update(
             decision_model=_to_text(decision_model).strip(),
             decision_features=list(decision_features),
+            memory_manager=_to_text(memory_manager).strip(),
+            memory_manager_folder=_to_text(memory_manager_folder).strip(),
         )
 
     def _render_error(message: str):
@@ -3232,6 +3455,7 @@ async def agent_edit_submit(
         if not error and delegation_error:
             error = delegation_error
 
+    error = error or memory_manager_error
     if error:
         return _render_error(error)
 
@@ -3341,6 +3565,7 @@ async def agent_edit_submit(
             "memory_routing": memory_routing_value,
             "reranker": reranker_value,
             "decision_model": decision_model_value,
+            "memory_manager": memory_manager_value,
             **decision_update,
             "automations_enabled": automations_enabled_value,
             "default_timezone": default_timezone_value,

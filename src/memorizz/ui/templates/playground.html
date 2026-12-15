@@ -5,10 +5,10 @@
 {% block body_attrs %} class="page-playground" data-sidebar-scope="playground" data-sidebar-default="collapsed"{% if guest_mode %} data-read-only-keep="#pg-query, #pg-send-btn, #compact-context-btn, #pg-call-btn, #pg-call-end, [data-thread-action]"{% endif %}{% endblock %}
 
 {% block head %}
-<link rel="stylesheet" href="/static/css/playground.css?v=44">
+<link rel="stylesheet" href="/static/css/playground.css?v=47">
 <link rel="stylesheet" href="/static/css/pages/memory-evolution.css?v=8">
 <script src="/static/js/memory-evolution.js?v=8" defer></script>
-<script src="/static/js/context-history.js?v=2" defer></script>
+<script src="/static/js/context-history.js?v=3" defer></script>
 <link rel="stylesheet" href="/static/css/catalog.css?v=4">
 <script src="/static/js/catalog.js?v=3" defer></script>
 <!-- marked.js for markdown rendering -->
@@ -19,7 +19,7 @@
 <script src="/static/js/local-models.js?v=1"></script>
 <script src="/static/js/playground-timers.js?v=2" defer></script>
 <script src="/static/js/playground-prospection.js?v=6" defer></script>
-<script src="/static/js/playground-traces.js?v=1" defer></script>
+<script src="/static/js/playground-traces.js?v=3" defer></script>
 <script src="/static/js/playground-displays.js?v=7"></script>
 <link rel="stylesheet" href="/static/css/pages/harnesses.css?v=31">
 <script src="/static/js/harness-trajectory.js?v=17"></script>
@@ -378,6 +378,7 @@
     </section>
 
     <aside class="pg-inspector playground-context-panel" id="playground-context-panel" aria-label="Agent inspector">
+        <div class="pg-resizer" id="pg-inspector-resizer" role="separator" aria-orientation="vertical" aria-label="Width of the inspector" aria-controls="playground-context-panel" tabindex="0" title="Drag to resize. Double-click to reset."></div>
         <div class="pg-tabs" role="tablist" aria-label="Inspector views">
             <button type="button" role="tab" id="pg-tab-overview" data-tab="overview" aria-controls="pg-panel-overview" aria-selected="true">Overview</button>
             <button type="button" role="tab" id="pg-tab-context" data-tab="context" aria-controls="pg-panel-context" aria-selected="false" tabindex="-1">Context</button>
@@ -458,6 +459,9 @@
                     <div><dt>Mode</dt><dd>{{ agent.application_mode or 'assistant' }}</dd></div>
                     <div><dt>Max tool iterations</dt><dd>{{ max_steps }}</dd></div>
                     <div><dt>Conversations</dt><dd>{{ threads|length }}</dd></div>
+                    {%- set mm = memory_model_facts %}
+                    <div class="pg-facts-wide"><dt>Decision model</dt><dd>{% if mm.decision %}<a href="/agents/{{ agent.agent_id }}/edit#decision-model" title="Change it on the agent's page">{{ mm.decision.label }}</a>{% if mm.decision.features %}<span class="pg-fact-sub">{{ mm.decision.features|join(' · ') }}</span>{% else %}<span class="pg-fact-sub">Set, with nothing switched on to ask it</span>{% endif %}{% else %}Off · <a href="/agents/{{ agent.agent_id }}/edit#decision-model">choose one</a>{% endif %}</dd></div>
+                    <div class="pg-facts-wide"><dt>Memory manager</dt><dd>{% if mm.manager %}<a href="/agents/{{ agent.agent_id }}/edit#memory-manager" title="{{ mm.manager.title or 'Change it on the agent’s page' }}">{{ mm.manager.label }}</a>{% if mm.manager.note %} ({{ mm.manager.note }}){% endif %} · <a href="/learning-control-plane?agent_id={{ agent.agent_id }}#memory-manager">what it wrote ↗</a>{% else %}Off · <a href="/agents/{{ agent.agent_id }}/edit#memory-manager">choose one</a>{% endif %}</dd></div>
                     {%- set internet_titles = {'tavily': 'Tavily', 'firecrawl': 'Firecrawl', 'exa': 'Exa', 'offline': 'Offline'} %}
                     <div><dt>Web search</dt><dd><button type="button" class="pg-fact-link" onclick="pgOpenSettingsGroup('web', 'cfg-internet-provider')">{{ internet_titles.get(internet_provider, internet_provider) if internet_provider else 'Off' }}</button></dd></div>
                     <div><dt>Code sandbox</dt><dd><button type="button" class="pg-fact-link" onclick="pgOpenSettingsGroup('web', 'cfg-sandbox-provider')">{{ {'e2b': 'E2B', 'daytona': 'Daytona', 'graalpy': 'GraalPy'}.get(sandbox_effective, sandbox_effective) if sandbox_effective else 'Off' }}{% if sandbox_effective and not sandbox_provider %} (default){% endif %}</button></dd></div>
@@ -512,40 +516,70 @@
             </section>
             {% endif %}
         </div>
-        <div class="pg-tab-panel" role="tabpanel" id="pg-panel-context" aria-labelledby="pg-tab-context" hidden>
-            <div class="pg-context-nav" data-context-navigator data-agent-id="{{ agent.agent_id }}">
-                <button type="button" class="btn btn-sm" data-context-previous aria-label="Previous turn" disabled>←</button>
-                <span data-context-position aria-live="polite">Current context · estimate</span>
-                <button type="button" class="btn btn-sm" data-context-next aria-label="Next turn" disabled>→</button>
+        <div class="pg-tab-panel pg-ctx" role="tabpanel" id="pg-panel-context" aria-labelledby="pg-tab-context" hidden>
+            {% set ctx_comp = token_stats.composition if token_stats and token_stats.composition else {} %}
+            {% set ctx_msgs = (token_stats.history_messages or []) if (token_stats and context_window) else [] %}
+            {% set ctx_tools = agent.tools or [] %}
+            <div class="pg-ctx-step" data-context-navigator data-agent-id="{{ agent.agent_id }}">
+                <button type="button" class="pg-ctx-step-btn" data-context-previous aria-label="Previous turn" title="Previous turn" disabled><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+                <div class="pg-ctx-step-label">
+                    <strong data-context-position aria-live="polite">Next request</strong>
+                    <span class="pg-ctx-step-sub"><span data-context-heading>Estimate</span><span id="context-window-count">{{ token_stats.message_count or 0 }} history messages</span></span>
+                </div>
+                <button type="button" class="pg-ctx-step-btn" data-context-next aria-label="Next turn" title="Next turn" disabled><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
             </div>
-            <div class="pg-section-head">
-                <h3 class="pg-section-title" data-context-heading>Current context · estimate</h3>
-                <span class="pg-section-meta" id="context-window-count">{{ token_stats.message_count or 0 }} history messages</span>
-            </div>
-            <div data-context-snapshot hidden></div>
+            <div class="pg-ctx-snapshot" data-context-snapshot hidden></div>
             <div data-context-preview>
-            <p class="pg-panel-intro">Current configuration and budgeted history. New retrieval, the next prompt, and tool selection can change the next request.</p>
-                    {% if agent.instruction %}
-                    <details class="context-block context-block-collapsible" open>
-                        <summary class="context-block-title">System instruction</summary>
-                        <div class="context-block-body">
-                            <pre class="instruction-text">{{ agent.instruction }}</pre>
-                        </div>
-                    </details>
-                    {% endif %}
+                <section class="pg-ctx-budget" aria-label="Size of the next request">
+                    <div class="pg-ctx-budget-top">
+                        <p class="pg-ctx-budget-total"><strong id="pg-ctx-total">{{ "{:,}".format(token_stats.total_tokens|default(0)|int) }}</strong> tokens</p>
+                        <p class="pg-ctx-budget-window" id="pg-ctx-window">{{ token_stats.percentage_used|default(0)|round|int }}% of the {{ "{:,}".format(token_stats.context_window_tokens|default(128000)|int) }} token window</p>
+                    </div>
+                    <div class="pg-ctx-bar" id="pg-ctx-bar" aria-hidden="true">
+                        {% for part, tokens in [('system', ctx_comp.system_prompt), ('tools', ctx_comp.tools), ('memory', ctx_comp.memory), ('history', ctx_comp.history)] %}
+                        <span class="pg-ctx-seg" data-part="{{ part }}" style="flex-grow: {{ tokens|default(0)|int }}"{% if not tokens|default(0)|int %} hidden{% endif %}></span>
+                        {% endfor %}
+                    </div>
+                    <p class="pg-ctx-note">What the agent would send if you wrote to it now. Recall, your message and tool selection can still change it.</p>
+                </section>
 
-                    <details id="full-system-prompt-details" class="context-block context-block-collapsible" data-agent-id="{{ agent.agent_id }}">
-                        <summary class="context-block-title">Full system prompt</summary>
-                        <div class="context-block-body">
-                            <p class="form-hint">This is the full prompt assembled at inference time (base + memory + instruction + persona + tools + ...). Fetched on demand.</p>
-                            <div id="full-system-prompt-meta" class="form-hint" style="display: none;"></div>
-                            <pre id="full-system-prompt-text" class="instruction-text" style="white-space: pre-wrap; max-height: 480px; overflow:auto;">Loading…</pre>
-                            <div class="form-actions" style="margin-top: 8px;">
-                                <button type="button" id="full-system-prompt-refresh" class="btn">Refresh</button>
-                                <button type="button" id="full-system-prompt-copy" class="btn">Copy</button>
-                            </div>
-                        </div>
-                    </details>
+                <div class="pg-ctx-parts">
+                    <div class="pg-ctx-col">
+                        <details class="pg-ctx-part" data-part="system" open>
+                            <summary>
+                                <span class="pg-ctx-key" aria-hidden="true"></span>
+                                <span class="pg-ctx-part-name">System prompt</span>
+                                <span class="pg-ctx-part-tokens" data-ctx-tokens="system">{{ "{:,}".format(ctx_comp.system_prompt|default(0)|int) }} tokens</span>
+                            </summary>
+                            <div class="pg-ctx-part-body">
+                                {% if agent.instruction %}
+                                <h4 class="pg-ctx-sub">Instruction</h4>
+                                <div class="pg-ctx-text pg-ctx-clamp" style="--lines: 8">{{ agent.instruction }}</div>
+                                <button type="button" class="pg-ctx-more" hidden>Show all</button>
+                                {% endif %}
+                                {% if agent.persona %}
+                                <h4 class="pg-ctx-sub">Persona</h4>
+                                <dl class="pg-ctx-facts">
+                                    {% if agent.persona.name %}<dt>Name</dt><dd>{{ agent.persona.name }}</dd>{% endif %}
+                                    {% if agent.persona.role %}<dt>Role</dt><dd>{{ agent.persona.role }}</dd>{% endif %}
+                                    {% if agent.persona.background %}<dt>Background</dt><dd>{{ agent.persona.background }}</dd>{% endif %}
+                                    {% if agent.persona.goals %}<dt>Goals</dt><dd>
+                                        {% if agent.persona.goals is iterable and agent.persona.goals is not string %}
+                                        <ul class="pg-ctx-goals">{% for goal in agent.persona.goals %}<li>{{ goal }}</li>{% endfor %}</ul>
+                                        {% else %}{{ agent.persona.goals }}{% endif %}
+                                    </dd>{% endif %}
+                                </dl>
+                                {% endif %}
+                                <details id="full-system-prompt-details" class="pg-ctx-fold" data-agent-id="{{ agent.agent_id }}">
+                                    <summary>The whole prompt, as assembled</summary>
+                                    <p class="pg-ctx-note">Put together when a turn runs: base prompt, memory, instruction, persona and tools.</p>
+                                    <div id="full-system-prompt-meta" class="pg-ctx-note" style="display: none;"></div>
+                                    <pre id="full-system-prompt-text" class="pg-ctx-pre">Loading…</pre>
+                                    <div class="pg-ctx-actions">
+                                        <button type="button" id="full-system-prompt-refresh" class="btn btn-sm">Refresh</button>
+                                        <button type="button" id="full-system-prompt-copy" class="btn btn-sm">Copy</button>
+                                    </div>
+                                </details>
                     <script>
                         (function() {
                             var details = document.getElementById('full-system-prompt-details');
@@ -626,84 +660,76 @@
                             }
                         })();
                     </script>
+                            </div>
+                        </details>
 
-                    {% if agent.persona %}
-                    <details class="context-block context-block-collapsible" open>
-                        <summary class="context-block-title">Persona</summary>
-                        <div class="context-block-body">
-                            {% if agent.persona.name %}
-                            <div class="context-item">
-                                <span class="item-label">Name:</span>
-                                <span class="item-value">{{ agent.persona.name }}</span>
-                            </div>
-                            {% endif %}
-                            {% if agent.persona.role %}
-                            <div class="context-item">
-                                <span class="item-label">Role:</span>
-                                <span class="item-value">{{ agent.persona.role }}</span>
-                            </div>
-                            {% endif %}
-                            {% if agent.persona.background %}
-                            <div class="context-item">
-                                <span class="item-label">Background:</span>
-                                <span class="item-value">{{ agent.persona.background }}</span>
-                            </div>
-                            {% endif %}
-                            {% if agent.persona.goals %}
-                            <div class="context-item">
-                                <span class="item-label">Goals:</span>
-                                <ul class="goals-list">
-                                {% if agent.persona.goals is iterable and agent.persona.goals is not string %}
-                                    {% for goal in agent.persona.goals %}
-                                    <li>{{ goal }}</li>
+                        <details class="pg-ctx-part" data-part="tools"{% if ctx_tools|length <= 12 %} open{% endif %}>
+                            <summary>
+                                <span class="pg-ctx-key" aria-hidden="true"></span>
+                                <span class="pg-ctx-part-name">Tools <span class="pg-ctx-part-count">{{ ctx_tools|length }}</span></span>
+                                <span class="pg-ctx-part-tokens" data-ctx-tokens="tools">{{ "{:,}".format(ctx_comp.tools|default(0)|int) }} tokens</span>
+                            </summary>
+                            <div class="pg-ctx-part-body">
+                                {% if ctx_tools %}
+                                <ul class="pg-ctx-tools">
+                                    {% for tool in ctx_tools %}
+                                    {% set tool_text = tool.description if tool.description else tool.get('function', {}).get('description', '') %}
+                                    <li class="pg-ctx-tool">
+                                        <code class="pg-ctx-tool-name">{{ tool.name if tool.name else tool.get('function', {}).get('name', 'Unknown') }}</code>
+                                        {% if tool_text %}
+                                        <p class="pg-ctx-tool-text pg-ctx-clamp" style="--lines: 2">{{ tool_text }}</p>
+                                        <button type="button" class="pg-ctx-more" hidden>Show all</button>
+                                        {% endif %}
+                                    </li>
                                     {% endfor %}
-                                {% else %}
-                                    <li>{{ agent.persona.goals }}</li>
-                                {% endif %}
                                 </ul>
+                                {% else %}
+                                <p class="pg-ctx-empty">No tools added to this agent. The ones its settings switch on, such as memory tools, are still sent and counted. Add your own under <button type="button" class="pg-ctx-link" onclick="openInspectorTab('settings', true)">Settings</button>.</p>
+                                {% endif %}
                             </div>
-                            {% endif %}
-                        </div>
-                    </details>
-                    {% endif %}
+                        </details>
 
-                    {% if agent.tools %}
-                    <details class="context-block context-block-collapsible" open>
-                        <summary class="context-block-title">Tools ({{ agent.tools|length }})</summary>
-                        <div class="context-block-body">
-                            <div class="tools-list">
-                                {% for tool in agent.tools %}
-                                <div class="tool-item">
-                                    <span class="tool-name">{{ tool.name if tool.name else tool.get('function', {}).get('name', 'Unknown') }}</span>
-                                    <span class="tool-desc">{{ tool.description if tool.description else tool.get('function', {}).get('description', '') }}</span>
-                                </div>
-                                {% endfor %}
+                        <div class="pg-ctx-part pg-ctx-part--flat" data-part="memory">
+                            <div class="pg-ctx-part-head">
+                                <span class="pg-ctx-key" aria-hidden="true"></span>
+                                <span class="pg-ctx-part-name">Memory</span>
+                                <span class="pg-ctx-part-tokens" data-ctx-tokens="memory">{{ "{:,}".format(ctx_comp.memory|default(0)|int) }} tokens</span>
+                            </div>
+                            <div class="pg-ctx-part-body">
+                                <p class="pg-ctx-empty">Entities, summaries and workflows recalled for this conversation. <button type="button" class="pg-ctx-link" onclick="openInspectorTab('memory', true)">Open Memory</button></p>
                             </div>
                         </div>
-                    </details>
-                    {% endif %}
-                    <details class="context-block context-block-collapsible" open>
-                        <summary class="context-block-title">Conversation history</summary>
-                        <div id="context-conversation-container">
-                        {% if context_window %}
-                        <div class="context-log">
-                            {% for msg in token_stats.history_messages or [] %}
-                            <div class="context-log-item">
-                                <div class="context-log-meta">
-                                    <span class="context-log-role">{{ msg.role|default('unknown')|capitalize }}</span>
-                                    {% if msg.timestamp %}
-                                    <span class="context-log-time">{{ msg.timestamp }}</span>
-                                    {% endif %}
-                                </div>
-                                <div class="context-log-text">{{ msg.content or msg.get('text', 'No content') }}</div>
+                    </div>
+
+                    <div class="pg-ctx-col">
+                        <details class="pg-ctx-part" data-part="history" open>
+                            <summary>
+                                <span class="pg-ctx-key" aria-hidden="true"></span>
+                                <span class="pg-ctx-part-name">Conversation history <span class="pg-ctx-part-count" id="pg-ctx-history-count">{% if token_stats and (token_stats.thread_message_count or 0) > (token_stats.message_count or 0) %}{{ token_stats.message_count or 0 }} of {{ token_stats.thread_message_count }}{% else %}{{ token_stats.message_count or 0 }}{% endif %}</span></span>
+                                <span class="pg-ctx-part-tokens" data-ctx-tokens="history">{{ "{:,}".format(ctx_comp.history|default(0)|int) }} tokens</span>
+                            </summary>
+                            <div class="pg-ctx-part-body" id="context-conversation-container">
+                                {% if ctx_msgs %}
+                                <ol class="pg-ctx-msgs">
+                                    {% for msg in ctx_msgs %}
+                                    {% set msg_role = (msg.role or 'unknown')|lower %}
+                                    <li class="pg-ctx-msg" data-role="{{ msg_role }}">
+                                        <div class="pg-ctx-msg-head">
+                                            <span class="pg-ctx-msg-role">{% if msg_role == 'user' %}You{% elif msg_role == 'assistant' %}{{ agent_title }}{% else %}{{ msg_role|capitalize }}{% endif %}</span>
+                                            {% if msg.timestamp %}<time datetime="{{ msg.timestamp }}">{{ msg.timestamp }}</time>{% endif %}
+                                        </div>
+                                        <div class="pg-ctx-text pg-ctx-clamp" style="--lines: 4">{{ msg.content or msg.get('text', '') }}</div>
+                                        <button type="button" class="pg-ctx-more" hidden>Show all</button>
+                                    </li>
+                                    {% endfor %}
+                                </ol>
+                                {% else %}
+                                <p class="pg-ctx-empty">Nothing yet. Messages from this conversation appear here once you send one.</p>
+                                {% endif %}
                             </div>
-                            {% endfor %}
-                        </div>
-                        {% else %}
-                        <div class="context-log-empty">No conversation history.</div>
-                        {% endif %}
-                        </div>
-                    </details>
+                        </details>
+                    </div>
+                </div>
             </div>
         </div>
         <div class="pg-tab-panel" role="tabpanel" id="pg-panel-memory" aria-labelledby="pg-tab-memory" hidden>
@@ -2024,6 +2050,97 @@ function pgCloseDrawers() {
     });
 }
 
+// --- The divider between the chat and the inspector ------------------------
+const PG_INSPECTOR_DEFAULT = 380;
+const PG_INSPECTOR_MIN = 300;
+const PG_CHAT_MIN = 460;
+
+// The widest the inspector may be now: the chat keeps PG_CHAT_MIN beside a
+// docked inspector; a drawer may cover most of the window.
+function pgInspectorMax() {
+    const app = document.getElementById('pg-app');
+    if (!app) return PG_INSPECTOR_DEFAULT;
+    if (!pgPanelDocks('inspector')) return Math.max(PG_INSPECTOR_MIN, Math.floor(window.innerWidth * 0.92));
+    const rail = document.getElementById('pg-rail');
+    const railWidth = pgPanelDocks('rail') && !app.classList.contains('rail-collapsed') && rail
+        ? rail.getBoundingClientRect().width : 0;
+    return Math.max(PG_INSPECTOR_MIN, Math.floor(app.clientWidth - railWidth - PG_CHAT_MIN));
+}
+
+// The width asked for is kept as asked; the stylesheet fits it to the window,
+// so a wide inspector comes back when the window grows again.
+function pgSetInspectorWidth(width, persist) {
+    const app = document.getElementById('pg-app');
+    if (!app) return;
+    const wanted = Math.round(Math.max(PG_INSPECTOR_MIN, Math.min(2400, Number(width) || PG_INSPECTOR_DEFAULT)));
+    app.style.setProperty('--inspector-pref', wanted + 'px');
+    if (persist) pgSaveLayout({ inspectorWidth: wanted });
+}
+
+function initInspectorResize() {
+    const app = document.getElementById('pg-app');
+    const pane = document.getElementById('playground-context-panel');
+    const handle = document.getElementById('pg-inspector-resizer');
+    if (!app || !pane || !handle) return;
+
+    const saved = Number(pgLayoutState().inspectorWidth);
+    if (saved) pgSetInspectorWidth(saved, false);
+
+    const describe = function() {
+        const width = Math.round(pane.getBoundingClientRect().width);
+        handle.setAttribute('aria-valuemin', String(PG_INSPECTOR_MIN));
+        handle.setAttribute('aria-valuemax', String(pgInspectorMax()));
+        handle.setAttribute('aria-valuenow', String(width));
+        handle.setAttribute('aria-valuetext', `${width} pixels wide`);
+        // Wider panes lay their content out in more columns.
+        pane.classList.toggle('is-wide', width >= 560);
+        pane.classList.toggle('is-xwide', width >= 860);
+    };
+    if (window.ResizeObserver) new ResizeObserver(describe).observe(pane);
+    describe();
+
+    let drag = null;
+    handle.addEventListener('pointerdown', function(event) {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        drag = { right: pane.getBoundingClientRect().right, max: pgInspectorMax() };
+        handle.setPointerCapture(event.pointerId);
+        app.classList.add('is-resizing');
+        document.body.classList.add('pg-is-resizing');
+    });
+    handle.addEventListener('pointermove', function(event) {
+        if (!drag) return;
+        pgSetInspectorWidth(Math.min(drag.max, drag.right - event.clientX), false);
+    });
+    const finish = function(event) {
+        if (!drag) return;
+        drag = null;
+        if (event && handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+        app.classList.remove('is-resizing');
+        document.body.classList.remove('pg-is-resizing');
+        pgSetInspectorWidth(pane.getBoundingClientRect().width, true);
+    };
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('pointercancel', finish);
+    handle.addEventListener('lostpointercapture', finish);
+    handle.addEventListener('dblclick', function() {
+        pgSetInspectorWidth(PG_INSPECTOR_DEFAULT, true);
+    });
+    handle.addEventListener('keydown', function(event) {
+        const now = pane.getBoundingClientRect().width;
+        const step = event.shiftKey ? 80 : 20;
+        let next = null;
+        if (event.key === 'ArrowLeft') next = Math.min(pgInspectorMax(), now + step);
+        else if (event.key === 'ArrowRight') next = Math.max(PG_INSPECTOR_MIN, now - step);
+        else if (event.key === 'Home') next = pgInspectorMax();
+        else if (event.key === 'End') next = PG_INSPECTOR_MIN;
+        else if (event.key === 'Enter') next = PG_INSPECTOR_DEFAULT;
+        if (next === null) return;
+        event.preventDefault();
+        pgSetInspectorWidth(next, true);
+    });
+}
+
 function togglePlaygroundRail() {
     const app = document.getElementById('pg-app');
     if (app) pgSetPanel('rail', app.classList.contains('rail-collapsed'));
@@ -2054,6 +2171,8 @@ function openInspectorTab(name, focusTab = false, reveal = true) {
 
 function initPlaygroundLayout() {
     const state = pgLayoutState();
+    initInspectorResize();
+    initContextPanel();
     // Docked panels restore the saved choice; drawers on narrow screens start closed.
     ['rail', 'inspector'].forEach(function(name) {
         const docks = pgPanelDocks(name);
@@ -2510,6 +2629,10 @@ function renderThreadMessages(messages, memoryId) {
     }
     messages = ordered;
 
+    // A turn is drawn as question, activity, answer: the activity knows the
+    // turn's ids, and its neighbours take them from it.
+    let previous = null;
+    let turnIds = null;
     messages.forEach(function(msg) {
         if (
             msg
@@ -2518,6 +2641,12 @@ function renderThreadMessages(messages, memoryId) {
         ) {
             const traceMessage = document.createElement('div');
             traceMessage.className = 'pg-message pg-message--tool';
+            turnIds = msg.trace_events.find(function(event) { return event && event.root_trace_id; }) || null;
+            pgMarkTurn(traceMessage, turnIds);
+            if (previous && previous.classList.contains('pg-message--user') && !previous.dataset.rootTraceId) {
+                pgMarkTurn(previous, turnIds);
+            }
+            previous = traceMessage;
 
             const traceRows = msg.trace_events.map(function(event) {
                 const traceKind = ((event && event.trace_kind) ? String(event.trace_kind) : 'trace').toLowerCase();
@@ -2565,6 +2694,9 @@ function renderThreadMessages(messages, memoryId) {
         const renderedContent = useMarkdown ? renderMarkdown(content) : escapeHtml(content);
         const mdClass = useMarkdown ? ' md-rendered' : '';
         const stored = pgMessageElement(role, `<div class="pg-message-text${mdClass}">${renderedContent}</div>`, content);
+        if (role === 'assistant' && turnIds) pgMarkTurn(stored, turnIds);
+        if (role === 'assistant' || role === 'user') turnIds = null;
+        previous = stored;
         container.appendChild(stored);
         // An answer a harness gave keeps the way back to its run.
         if (msg.harness_run && window.pgHarness) window.pgHarness.stored(stored, msg.harness_run);
@@ -2572,31 +2704,110 @@ function renderThreadMessages(messages, memoryId) {
     scrollToBottom();
 }
 
+function pgCtxTime(value) {
+    const date = new Date(value);
+    if (!value || isNaN(date.getTime())) return String(value || '');
+    const today = new Date().toDateString() === date.toDateString();
+    const time = date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+    return today ? time : `${date.toLocaleDateString([], {day: 'numeric', month: 'short'})}, ${time}`;
+}
+
 function renderContextConversation(messages) {
     const container = document.getElementById('context-conversation-container');
     if (!container) return;
 
     if (!Array.isArray(messages) || messages.length === 0) {
-        container.innerHTML = '<div class="context-log-empty">No conversation history.</div>';
+        container.innerHTML = '<p class="pg-ctx-empty">Nothing yet. Messages from this conversation appear here once you send one.</p>';
         return;
     }
 
     const rows = messages.map(function(msg) {
-        const role = ((msg && msg.role) ? String(msg.role) : 'unknown').toUpperCase();
+        const role = ((msg && msg.role) ? String(msg.role) : 'unknown').toLowerCase();
+        const label = role === 'user' ? 'You' : (role === 'assistant' ? pgAgentName() : role.charAt(0).toUpperCase() + role.slice(1));
         const timestamp = msg && msg.timestamp ? String(msg.timestamp) : '';
-        const content = msg && (msg.content ?? msg.text) ? String(msg.content ?? msg.text) : 'No content';
+        const content = msg && (msg.content ?? msg.text) ? String(msg.content ?? msg.text) : '';
         return `
-            <div class="context-log-item">
-                <div class="context-log-meta">
-                    <span class="context-log-role">${escapeHtml(role)}</span>
-                    ${timestamp ? `<span class="context-log-time">${escapeHtml(timestamp)}</span>` : ''}
+            <li class="pg-ctx-msg" data-role="${escapeHtml(role)}">
+                <div class="pg-ctx-msg-head">
+                    <span class="pg-ctx-msg-role">${escapeHtml(label)}</span>
+                    ${timestamp ? `<time datetime="${escapeHtml(timestamp)}">${escapeHtml(pgCtxTime(timestamp))}</time>` : ''}
                 </div>
-                <div class="context-log-text">${escapeHtml(content)}</div>
-            </div>
+                <div class="pg-ctx-text pg-ctx-clamp" style="--lines: 4">${escapeHtml(content)}</div>
+                <button type="button" class="pg-ctx-more" hidden>Show all</button>
+            </li>
         `;
     }).join('');
+    container.innerHTML = `<ol class="pg-ctx-msgs">${rows}</ol>`;
+    pgCtxMarkClamped();
+}
 
-    container.innerHTML = `<div class="context-log">${rows}</div>`;
+// Long text in the Context tab is cut to a few lines; "Show all" appears
+// only where something is cut, at the width the pane has now.
+function pgCtxMarkClamped() {
+    const panel = document.getElementById('pg-panel-context');
+    if (!panel || panel.hidden) return;
+    panel.querySelectorAll('.pg-ctx-clamp').forEach(function(text) {
+        const more = text.nextElementSibling;
+        if (!more || !more.classList.contains('pg-ctx-more')) return;
+        if (text.classList.contains('is-open')) return;
+        more.hidden = text.scrollHeight <= text.clientHeight + 1;
+    });
+}
+
+function initContextPanel() {
+    const panel = document.getElementById('pg-panel-context');
+    if (!panel) return;
+    panel.addEventListener('click', function(event) {
+        const more = event.target.closest('.pg-ctx-more');
+        if (!more) return;
+        const text = more.previousElementSibling;
+        if (!text) return;
+        const open = text.classList.toggle('is-open');
+        more.textContent = open ? 'Show less' : 'Show all';
+        more.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    panel.addEventListener('toggle', pgCtxMarkClamped, true);
+    panel.querySelectorAll('time[datetime]').forEach(function(node) {
+        node.textContent = pgCtxTime(node.getAttribute('datetime'));
+    });
+    if (window.ResizeObserver) {
+        let frame = 0;
+        new ResizeObserver(function() {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(pgCtxMarkClamped);
+        }).observe(panel);
+    }
+    pgCtxMarkClamped();
+}
+
+// The Context tab's bar and the token count beside each part.
+function pgRenderContextBudget(budget) {
+    const total = document.getElementById('pg-ctx-total');
+    if (!total) return;
+    total.textContent = formatCacheCount(budget.total);
+    const windowEl = document.getElementById('pg-ctx-window');
+    if (windowEl) {
+        const share = budget.used > 0 && budget.used < 1 ? 'Under 1%' : `${Math.round(budget.used)}%`;
+        windowEl.textContent = `${share} of the ${formatCacheCount(budget.window)} token window`;
+    }
+    const parts = {
+        system: budget.composition.system_prompt,
+        tools: budget.composition.tools,
+        memory: budget.composition.memory,
+        history: budget.composition.history,
+    };
+    Object.keys(parts).forEach(function(name) {
+        const tokens = Math.max(0, Number(parts[name]) || 0);
+        const segment = document.querySelector(`#pg-ctx-bar [data-part="${name}"]`);
+        if (segment) {
+            segment.style.flexGrow = String(tokens);
+            segment.hidden = tokens <= 0;
+        }
+        const label = document.querySelector(`[data-ctx-tokens="${name}"]`);
+        if (label) label.textContent = `${formatCacheCount(tokens)} tokens`;
+    });
+    const count = document.getElementById('pg-ctx-history-count');
+    if (count) count.textContent = budget.of > budget.sent ? `${budget.sent} of ${budget.of}` : String(budget.sent);
 }
 
 // Readable times in the Memory tab; the stored value stays in the title.
@@ -2904,6 +3115,8 @@ async function loadAgentPromptCache() {
 
 // Plain-language reasons for the safe failure codes the stream reports.
 const PG_AGENT_ID = {{ (agent.agent_id if agent else '')|tojson }};
+// Which of the agent's own small models take part in a turn.
+const PG_MEMORY_MODELS = {{ {'decision': (memory_model_facts.decision is not none), 'manager': (memory_model_facts.manager is not none)}|tojson }};
 window.PG_DISPLAY_AGENT_ID = PG_AGENT_ID;
 const PG_TOOL_REASONS = {
     invalid_tool_invocation: 'not callable here: undisclosed, unregistered in this process, or bad arguments',
@@ -3220,6 +3433,10 @@ function applyTokenStats(stats) {
     setComp('token-comp-tools', composition.tools);
     setComp('token-comp-memory', composition.memory);
     setComp('token-comp-history', composition.history);
+    pgRenderContextBudget({
+        total: totalTokens, window: contextWindowTokens, used: percentageUsed,
+        composition: composition, sent: messageCount, of: sentOf,
+    });
     const hint = document.getElementById('auto-compact-hint');
     if (hint) {
         hint.dataset.projected = String(Number(stats.projected_percentage) || 0);
@@ -4392,6 +4609,39 @@ function pgIsToolDigest(content) {
     }
 }
 
+// Chat elements carry their turn's ids, so the Traces tab can find a turn's
+// question, activity and answer.
+function pgMarkTurn(element, ids) {
+    if (!element || !ids) return;
+    if (ids.root_trace_id) element.dataset.rootTraceId = ids.root_trace_id;
+    if (ids.turn_id) element.dataset.turnId = ids.turn_id;
+}
+
+// Bring a turn's messages into view and mark them for a moment. False when
+// the turn is not in the conversation shown (another conversation's turn).
+window.pgShowTurnInChat = function(turn) {
+    const container = document.getElementById('playground-messages');
+    if (!container || !turn) return false;
+    const found = Array.from(container.querySelectorAll('.pg-message')).filter(function(element) {
+        return Boolean(
+            (turn.root_trace_id && element.dataset.rootTraceId === String(turn.root_trace_id))
+            || (turn.turn_id && element.dataset.turnId === String(turn.turn_id))
+        );
+    });
+    container.querySelectorAll('.pg-message.is-located').forEach(function(element) {
+        element.classList.remove('is-located');
+    });
+    if (!found.length) return false;
+    const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    found[0].scrollIntoView({block: 'start', behavior: calm ? 'auto' : 'smooth'});
+    found.forEach(function(element) { element.classList.add('is-located'); });
+    clearTimeout(window.pgShowTurnInChat.timer);
+    window.pgShowTurnInChat.timer = setTimeout(function() {
+        found.forEach(function(element) { element.classList.remove('is-located'); });
+    }, 2600);
+    return true;
+};
+
 function pgTraceUrl(ids) {
     const params = new URLSearchParams({agent_id: PG_AGENT_ID});
     ['thread_id', 'root_trace_id', 'turn_id'].forEach(function(key) {
@@ -4486,7 +4736,81 @@ function pgActivitySummary(events) {
     }
     if (failed) parts.push(`<span class="pg-activity-failed">${failed} failed</span>`);
     if (modelCalls) parts.push(`${modelCalls} model call${modelCalls === 1 ? '' : 's'}`);
+    // The agent's small models: how many decisions, and what the memory
+    // manager wrote.
+    const steps = events.filter(function(event) { return event && event.decision && !event.decision.load; });
+    const managed = steps.filter(function(event) { return event.decision.feature === 'memory manager'; });
+    const decisions = steps.length - managed.length;
+    if (decisions) parts.push(`${decisions} decision${decisions === 1 ? '' : 's'}`);
+    if (managed.length) parts.push('memory manager: ' + escapeHtml(managed.map(function(event) { return event.decision.answer || 'ran'; }).join(', ')));
     return parts.join(' · ');
+}
+
+// The decision-model and memory-manager steps of the turn just run, listed
+// under its reply. The extraction gate and the memory manager work once the
+// reply is out, so the page asks again until that work is done.
+function pgWatchTurnSteps(messageEl, turn, memoryId) {
+    if (!(PG_MEMORY_MODELS.decision || PG_MEMORY_MODELS.manager)) return;
+    const list = messageEl && messageEl.querySelector('.pg-live-activity');
+    if (!list || !turn || !turn.root_trace_id || !memoryId) return;
+    const url = `/agents/${encodeURIComponent(PG_AGENT_ID)}/playground/turn-steps?`
+        + new URLSearchParams({memory_id: memoryId, root_trace_id: turn.root_trace_id});
+    const started = Date.now();
+    const wait = document.createElement('li');
+    wait.className = 'is-running pg-live-step';
+    wait.textContent = PG_MEMORY_MODELS.manager ? 'Memory manager: reading the turn…' : 'Memory: checking the turn…';
+    function show(step) {
+        const key = 'step:' + pgStepOf(step);
+        let item = Array.from(list.children).find(function(li) { return li.dataset.key === key; });
+        if (!item) {
+            item = document.createElement('li');
+            item.dataset.key = key;
+            list.insertBefore(item, wait.isConnected ? wait : null);
+        }
+        const lines = String(step.content || '').split('\n');
+        // Between the model's name and the time taken: a decision's answer,
+        // or what became of each of a memory manager's operations.
+        const body = lines.slice(1, -1).join('; ');
+        const said = step.decision.load
+            ? lines[0]
+            : (step.decision.feature === 'memory manager' ? (body || step.decision.answer) : (step.decision.answer || body)) || lines[0];
+        item.className = (step.outcome === 'error' ? 'is-failed' : 'is-done') + ' pg-live-step';
+        item.title = step.content || '';
+        const link = document.createElement('a');
+        link.className = 'pg-live-link';
+        link.href = pgTraceUrl(Object.assign({}, turn, {step: pgStepOf(step)}));
+        link.textContent = step.title + (said ? ': ' + said : '');
+        item.replaceChildren(link);
+        list.hidden = false;
+    }
+    async function ask() {
+        if (!messageEl.isConnected) return;
+        let pending = true;
+        try {
+            const res = await fetch(url, {cache: 'no-store'});
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            (data.steps || []).forEach(show);
+            pending = Boolean(data.pending);
+        } catch (_) {
+            // A read that failed is asked again; the wait below ends it.
+        }
+        const waited = Date.now() - started;
+        // The work is queued a moment after the reply, so the first answers
+        // may come before it starts.
+        if ((pending || waited < 6000) && waited < 240000) {
+            if (pending && !wait.isConnected) { list.appendChild(wait); list.hidden = false; }
+            setTimeout(ask, 2500);
+            return;
+        }
+        wait.remove();
+        if (!list.children.length) list.hidden = true;
+        // What was written after the reply: the Traces tab and the memory
+        // panels read it now.
+        if (window.pgTraces) window.pgTraces.onTurnComplete();
+        if (!isStreaming && pgActiveMemoryId() === memoryId) void loadThreadMessages(memoryId, { renderChat: false });
+    }
+    void ask();
 }
 
 function traceOutcomeMeta(traceEvent) {
@@ -4964,7 +5288,10 @@ async function sendMessage() {
     // A thread load still in flight (e.g. right after New chat) must not
     // redraw the chat over this turn; the load after the reply refreshes it.
     threadLoadSequence++;
-    appendMessage('user', query);
+    const askedMessage = appendMessage('user', query);
+    // This turn's ids arrive with its first event; the last turn's must not
+    // stand in for them.
+    pgLiveTurn = {};
     queryEl.value = '';
     pgAutosize();
     setLoading(true);
@@ -5144,6 +5471,9 @@ async function sendMessage() {
         }
         loadAgentPromptCache();
         if (window.pgTraces) window.pgTraces.onTurnComplete();
+        pgMarkTurn(askedMessage, pgLiveTurn);
+        pgMarkTurn(streamMessage.container, pgLiveTurn);
+        pgWatchTurnSteps(streamMessage.container, Object.assign({}, pgLiveTurn), activeMemoryId);
     }
 }
 

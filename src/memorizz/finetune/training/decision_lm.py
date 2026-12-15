@@ -47,7 +47,7 @@ DEFAULTS = {
 
 
 def load_lm(base_model: str, device: str, precision: str = "auto"):
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoTokenizer
 
     from ..bases import load_problem
 
@@ -62,9 +62,9 @@ def load_lm(base_model: str, device: str, precision: str = "auto"):
     tokenizer.truncation_side = "left"
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    model = AutoModelForCausalLM.from_pretrained(
-        base_model, dtype=train_dtype(device, precision)
-    )
+    from ..bases import load_causal_lm
+
+    model = load_causal_lm(base_model, dtype=train_dtype(device, precision))
     return tokenizer, model.to(device)
 
 

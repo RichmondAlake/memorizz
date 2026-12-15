@@ -73,6 +73,12 @@ def render(
     """One example in ``fmt`` (some formats expand an example into several rows)."""
     if fmt == "memorizz":
         return [row]
+    if kind == "manager":
+        from .manager import chat_row
+
+        if fmt != "chat":
+            raise ValueError("A memory manager dataset exports as memorizz or chat")
+        return [chat_row(row)]
     if kind == "decision":
         qid, question = only_question(spec)
         state = row["input"]["state"]
@@ -129,6 +135,8 @@ def render(
 
 
 def default_format(kind: str, base: BaseModel) -> str:
+    if kind == "manager":
+        return "chat"
     if kind == "decision":
         return "chat" if base.backbone == "lm" else "jevembed"
     return "cross-encoder" if kind == "reranker" else "sentence-transformers"

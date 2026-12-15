@@ -51,6 +51,9 @@ summary_ids = agent.generate_summaries(
 )
 ```
 
+When nothing was written the list is empty and `summary_ids.reason` says why,
+for example that every message was within `keep_recent`.
+
 Stored summaries include their period, source-message IDs, and memory-unit
 count. Original conversation rows receive a summary marker atomically where
 the provider supports the operation. Summarization reduces prompt context; it

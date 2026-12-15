@@ -48,6 +48,10 @@ obvious keyword. No ids, names, amounts or other specific values.
 """
 
 
+#: Namespace of the ids :meth:`Toolbox.register_tool` derives for its rows.
+_TOOL_ID_NAMESPACE = uuid.UUID("6d1f0a52-3c1b-5a0e-9d57-2f6f0d0a7c11")
+
+
 class Toolbox:
     """A toolbox for managing and retrieving tools using a memory provider."""
 
@@ -143,7 +147,13 @@ class Toolbox:
         """
 
         def decorator(f: Callable) -> str:
-            object_id_str = str(uuid.uuid4())
+            # The same function registered again (every process start does
+            # it) lands on the row it already has instead of adding one.
+            object_id_str = self._stable_tool_id(f, user_id)
+            if persist and self._stored_as_defined(object_id_str, f, augment):
+                self._tools[object_id_str] = f
+                self._tools_by_name[f.__name__] = f
+                return object_id_str
 
             if augment:
                 from ....memory_provider.base import provider_manages_embeddings
@@ -195,6 +205,34 @@ class Toolbox:
         if func is None:
             return decorator
         return decorator(func)
+
+    def _stable_tool_id(self, func: Callable, user_id: Optional[str]) -> str:
+        """One id per function, owner and user, the same in every process."""
+        owner = "{}:{}".format(
+            getattr(func, "__module__", "") or "",
+            getattr(func, "__qualname__", "") or func.__name__,
+        )
+        key = "\x1f".join([str(self.agent_id or ""), str(user_id or ""), owner])
+        return str(uuid.uuid5(_TOOL_ID_NAMESPACE, key))
+
+    def _stored_as_defined(self, tool_id: str, func: Callable, augment: bool) -> bool:
+        """True when the store already holds this function as it is now.
+
+        The row is then left alone, which also keeps what tool learning wrote
+        to it. A changed signature or docstring rewrites it; so does a first
+        ``augment=True`` on a row that has no example requests yet.
+        """
+        try:
+            row = self.get_tool_by_id(tool_id)
+        except Exception:
+            return False
+        if not isinstance(row, dict):
+            return False
+        if str(row.get("signature") or "") != str(inspect.signature(func)):
+            return False
+        if str(row.get("docstring") or "") != (inspect.getdoc(func) or ""):
+            return False
+        return bool(row.get("queries")) if augment else True
 
     @staticmethod
     def _metadata_from_callable(func: Callable) -> Dict[str, Any]:

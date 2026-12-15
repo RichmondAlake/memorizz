@@ -231,6 +231,7 @@
             }
             btn.append(sub);
 
+            btn.title = 'Show this turn here and in the chat';
             btn.addEventListener('click', () => {
                 selectedTurnId = turn.id;
                 activeLane = 'all';
@@ -239,6 +240,8 @@
                     node.classList.toggle('is-selected', node === btn);
                 });
                 renderTurnDetail(turn);
+                // The chat follows: the turn's question comes into view.
+                if (window.pgShowTurnInChat) window.pgShowTurnInChat(turn);
             });
             turnsEl.append(btn);
         });
@@ -558,4 +561,8 @@
             tabBtn.click();
         }
     };
+
+    // The tab can already be showing when the page opens (it is the one
+    // remembered from last time); it loads then too, not only on a click.
+    if (isTabVisible()) refresh({ selectLatest: true });
 })();

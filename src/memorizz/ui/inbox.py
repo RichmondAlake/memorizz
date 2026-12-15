@@ -6,8 +6,8 @@
 
 One list from the places a decision or a failure otherwise sits on its own
 page: tool calls and harness runs held for approval, consolidation plans and
-persona changes waiting for review, automations whose last run failed and
-failure alerts that are firing. Every source is read on its own, so one that
+persona changes waiting for review, questions a memory manager asked,
+automations whose last run failed and failure alerts that are firing. Every source is read on its own, so one that
 is unavailable leaves the rest in place.
 """
 
@@ -129,6 +129,29 @@ def _review_items(agents: List[Any], names: Dict[str, str]) -> List[Dict[str, An
     return items
 
 
+def _question_items(names: Dict[str, str]) -> List[Dict[str, Any]]:
+    """Questions a memory manager queued: a message disagreed with a stored
+    memory, and nothing is written until a person says which is right."""
+    from ..memory_manager import ManagerLog
+
+    counts: Dict[str, int] = {}
+    for question in ManagerLog(_state["provider"]).questions():
+        owner = str(question.get("agent_id_of") or "")
+        if owner in names:
+            counts[owner] = counts.get(owner, 0) + 1
+    return [
+        {
+            "kind": "review",
+            "title": f"{_plural(count, 'memory question')} to answer",
+            "detail": f"{names[owner]}'s memory manager asked before changing "
+            "a stored memory.",
+            "href": f"/learning-control-plane?agent_id={quote(owner)}#memory-manager",
+            "action": "Answer",
+        }
+        for owner, count in counts.items()
+    ]
+
+
 def _automation_items(store: Any) -> List[Dict[str, Any]]:
     if store is None:
         return []
@@ -185,6 +208,7 @@ def build_inbox(automation_store: Any = None) -> List[Dict[str, Any]]:
     sources: List[Callable[[], List[Dict[str, Any]]]] = [
         lambda: _approval_items(names),
         lambda: _review_items(agents, names),
+        lambda: _question_items(names),
         lambda: _automation_items(automation_store),
         _alert_items,
     ]

@@ -68,6 +68,7 @@ _WITHOUT_ROUTING = (
     "extraction_gate",
     "gate_threshold",
     "dedupe_writes",
+    "manager",
 )
 
 
@@ -119,10 +120,20 @@ class MemoryRoutingConfig:
     #: replaces the old one (kept, hidden from recall), and another fact
     #: about the same subject is linked to it.
     dedupe_writes: Any = None
+    #: A memory manager (memorizz.memory_manager) reads each turn and writes
+    #: the memory operations in place of the background model's fact
+    #: extraction; a reply that cannot be used falls back to that. None
+    #: follows the agent's ``memory_manager``; False keeps turns on the
+    #: background model; True, ``"finetuned:<run id>"`` or a model folder
+    #: turns it on here.
+    manager: Any = None
     extra: Dict[str, Any] = field(default_factory=dict, compare=False)
 
     def __post_init__(self) -> None:
         from ..decision_models import feature_setting
+        from ..memory_manager import manager_setting
+
+        object.__setattr__(self, "manager", manager_setting(self.manager))
 
         object.__setattr__(
             self, "extraction_gate", feature_setting(self.extraction_gate)
@@ -199,6 +210,10 @@ class MemoryRoutingConfig:
             out["gate_threshold"] = self.gate_threshold
         if self.dedupe_writes is not None:
             out["dedupe_writes"] = saved_setting(self.dedupe_writes)
+        if self.manager is not None:
+            from ..memory_manager import saved_setting as saved_manager
+
+            out["manager"] = saved_manager(self.manager)
         return out
 
     @property
@@ -210,6 +225,7 @@ class MemoryRoutingConfig:
             or self.entity_capture is not None
             or self.extraction_gate is not None
             or self.dedupe_writes is not None
+            or self.manager is not None
         )
 
     @property
@@ -694,6 +710,15 @@ def file_entity_facts(
                     else {}
                 ),
                 **({"kind": fact["kind"]} if fact.get("kind") in FACT_KINDS else {}),
+                # When an event happened and the user's own words for it
+                # (a memory manager's facts carry both); a value that
+                # replaces a wrong one rather than an outdated one.
+                **{
+                    name: fact[name]
+                    for name in ("valid_from", "when_said")
+                    if fact.get(name)
+                },
+                **({"correction": True} if fact.get("correction") else {}),
             }
             for fact in group
         ]

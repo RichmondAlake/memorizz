@@ -71,6 +71,14 @@ A pass covers one memory and one user. It first makes a dry-run plan:
 | Confirmations | yes | A stored value the user stated again in a later conversation is confirmed (`reinforce_fact`): its count goes up and nothing else changes. See [Confirmations](#confirmations). |
 | Note relations | a decision model | With `relations=True`, the agent's own knowledge-base notes are compared with the closest older ones: the same fact said again is hidden, a note that a newer one refines or contradicts is hidden (superseded by it), and another fact about the same subject is linked. See [Decision Models](decision-models.md#consolidation-relations). |
 
+With a [memory manager](memory-manager.md) on the agent
+(`ConsolidationConfig(manager=...)` or the agent's `memory_manager`), the
+manager reviews the user's own record in place of the attribute review: its
+`MERGE`, `RESOLVE` and `SUMMARISE` operations become the plan's steps, and
+the background model reviews every other entity. When the manager also reads
+each turn, the new-facts step is skipped, since those conversations were
+read as they happened.
+
 Guards on the model's suggestions:
 
 - **New facts must quote the user.** Each new fact must quote the user's own
