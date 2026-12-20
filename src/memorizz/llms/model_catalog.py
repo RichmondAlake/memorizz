@@ -13,13 +13,15 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 LLM_MODEL_CATALOG: Dict[str, List[Dict[str, str]]] = {
-    # Source: the OpenAI Models API (2026-11-19).
+    # Source: the OpenAI Models API (2026-11-19) and model reference
+    # (2026-12-20, GPT-6.3 Astra).
     # Deprecated models are left out; any model ID still works as a custom
     # model. Pro models need the Responses API and are left out too.
     "openai": [
         {"value": "gpt-6.2-sol", "label": "GPT-6.2 Sol", "group": "Latest"},
-        {"value": "gpt-6.2-astra", "label": "GPT-6.2 Astra", "group": "Latest"},
+        {"value": "gpt-6.3-astra", "label": "GPT-6.3 Astra", "group": "Latest"},
         {"value": "gpt-6.1-terra", "label": "GPT-6.1 Terra", "group": "Latest"},
+        {"value": "gpt-6.2-astra", "label": "GPT-6.2 Astra", "group": "GPT-6"},
         {"value": "gpt-6.1-sol", "label": "GPT-6.1 Sol", "group": "GPT-6"},
         {"value": "gpt-6-astra", "label": "GPT-6 Astra", "group": "GPT-6"},
         {"value": "gpt-6-luna", "label": "GPT-6 Luna", "group": "GPT-6"},
@@ -351,7 +353,7 @@ LLM_MODEL_CATALOG: Dict[str, List[Dict[str, str]]] = {
         },
         {"value": "openrouter/free", "label": "Any free model", "group": "Routers"},
         {"value": "openai/gpt-6.2-sol", "label": "GPT-6.2 Sol", "group": "OpenAI"},
-        {"value": "openai/gpt-6.2-astra", "label": "GPT-6.2 Astra", "group": "OpenAI"},
+        {"value": "openai/gpt-6.3-astra", "label": "GPT-6.3 Astra", "group": "OpenAI"},
         {"value": "openai/gpt-6.1-terra", "label": "GPT-6.1 Terra", "group": "OpenAI"},
         {
             "value": "anthropic/claude-fable-5.2",

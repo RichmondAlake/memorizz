@@ -441,6 +441,7 @@ def test_server_marks_reads_free_and_actions_for_approval():
     assert set(tools) == {
         "list_apps",
         "read_window",
+        "list_drives",
         "open_app",
         "open_url",
         "click",

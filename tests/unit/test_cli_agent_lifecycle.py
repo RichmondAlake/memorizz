@@ -557,9 +557,10 @@ def test_bare_agent_new_asks_for_the_model_then_the_prompt(provider, monkeypatch
         seen.update(options)
         return next(item for item in items if item["value"] == "gpt-6-luna")
 
+    asked = []
     monkeypatch.setattr(commands, "_model_choices", lambda p: [])
     monkeypatch.setattr(picker, "pick", pick)
-    monkeypatch.setattr(builtins, "input", lambda prompt: seen.update(q=prompt) or "")
+    monkeypatch.setattr(builtins, "input", lambda prompt: asked.append(prompt) or "")
     monkeypatch.setattr(
         ollama_probe, "list_models", lambda *a, **k: ["installed-model", "gpt-6-luna"]
     )
@@ -567,26 +568,75 @@ def test_bare_agent_new_asks_for_the_model_then_the_prompt(provider, monkeypatch
     commands.dispatch("/agent new", session)
 
     assert seen["title"] == "New agent: choose a model (ollama)"
-    assert seen["q"] == "Prompt (Enter for the default): "
+    # The prompt and the name are two questions; each says what Enter does.
+    assert asked == [
+        "Prompt: what this agent should do (Enter for the default): ",
+        'Name (Enter for "gpt-6-luna"): ',
+    ]
     assert session.model_name == "gpt-6-luna"
     assert session.agent.instruction == cfg.MEMORY_ASSISTANT_INSTRUCTION
+    assert session.agent.name == "gpt-6-luna"
+    assert "named after its model · /name to rename" in output(session)
+
+
+def answers(monkeypatch, *lines):
+    """Answer the questions /agent new asks, in order; returns what was asked."""
+    asked, left = [], list(lines)
+    monkeypatch.setattr(
+        builtins, "input", lambda prompt: asked.append(prompt) or left.pop(0)
+    )
+    return asked
 
 
 def test_bare_agent_new_takes_the_typed_prompt(provider, monkeypatch):
     session = open_session(provider, terminal=True)
     monkeypatch.setattr(picker, "pick", lambda items, **options: items[0])
-    monkeypatch.setattr(builtins, "input", lambda prompt: "  You are a chef.  ")
+    asked = answers(monkeypatch, "  You are a chef.  ", "")
     commands.dispatch("/agent new", session)
     assert session.agent.instruction == "You are a chef."
+    # Enter at the name question takes the name it offered, and the line
+    # that follows says where that name came from.
+    assert asked[1] == 'Name (Enter for "chef"): '
     assert session.agent.name == "chef"
+    assert "named after its prompt · /name to rename" in output(session)
 
 
-@pytest.mark.parametrize("cancel", ["picker", "prompt"])
+def test_bare_agent_new_takes_the_typed_name(provider, monkeypatch):
+    session = open_session(provider, terminal=True)
+    monkeypatch.setattr(picker, "pick", lambda items, **options: items[0])
+    answers(monkeypatch, "You help with organizing tasks", "  Task planner ")
+
+    commands.dispatch("/agent new", session)
+
+    stored = record(provider, session.agent.agent_id)
+    assert stored.name == "Task planner"
+    assert stored.instruction == "You help with organizing tasks"
+    shown = output(session)
+    assert "Created agent Task planner" in shown
+    assert "named after" not in shown and "/name to rename" in shown
+
+
+def test_a_name_from_a_long_prompt_keeps_whole_words(provider):
+    session = open_session(provider)
+    commands.dispatch(
+        "/agent new You help with organizing and prioritizing tasks", session
+    )
+    # 40 characters would have ended it at "prioritizin".
+    assert session.agent.name == "You help with organizing and"
+    assert "named after its prompt" in output(session)
+    assert commands._agent_name_from("x" * 60) == "x" * 40
+
+
+@pytest.mark.parametrize("cancel", ["picker", "prompt", "name"])
 def test_cancelling_bare_agent_new_makes_nothing(provider, monkeypatch, cancel):
     session = open_session(provider, terminal=True)
     before = session.agent.agent_id
+    asked = []
 
     def interrupted(prompt):
+        asked.append(prompt)
+        if cancel == "name" and len(asked) == 1:
+            return "You are a chef."
         raise KeyboardInterrupt
 
     monkeypatch.setattr(

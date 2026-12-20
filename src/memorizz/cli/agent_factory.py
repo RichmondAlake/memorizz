@@ -679,6 +679,13 @@ def prepare_agent(
     if not code_mode:
         _slim_chat_tools(agent)
 
+    # 3b2. The person asking sits at this computer, so the agent may read
+    # its drives' sizes and free space. Not saved on the agent.
+    try:
+        agent.with_this_computer(True)
+    except Exception:
+        pass
+
     # 3c. Internet access: attach a real provider when a key is configured
     # (Tavily/Firecrawl/Exa), else detach so the offline placeholder tools aren't
     # exposed. make_internet_provider() returns None when no key is set.

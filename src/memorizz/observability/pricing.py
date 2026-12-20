@@ -227,6 +227,7 @@ def _openai_cards():
         "gpt-4o-mini": (0.15, 0.075, 0.6),
         "o3": (2, 0.5, 8),
         "o4-mini": (1.1, 0.275, 4.4),
+        "gpt-6.3-astra": (8, 0.4, 40),
         "gpt-6.2-astra": (8, 0.4, 40),
         "gpt-6.2-sol": (2, 0.1, 10),
         "gpt-6.1-terra": (1, 0.05, 5),
@@ -239,8 +240,8 @@ def _openai_cards():
         "gpt-5.6-luna": (0.2, 0.02, 1.2),
     }
     updated_models = {"gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"}
-    # Read from the price page on 2026-11-26.
-    newest_models = {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"}
+    # Read from the price page on 2026-11-26; GPT-6.3 Astra on 2026-12-20.
+    newest_models = {"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"}
     for model, (inputs, cached, outputs) in rates.items():
         new_cache = model.startswith(("gpt-5.6", "gpt-6-", "gpt-6."))
         long = model in {"gpt-5.5", "gpt-5.4"} or new_cache
@@ -252,11 +253,13 @@ def _openai_cards():
                 priority=Decimal(2),
                 batch=Decimal("0.5"),
             )
-            if not model.startswith("gpt-6.2"):
-                # Flex is being wound down and is not offered on GPT-6.2.
+            if not model.startswith(("gpt-6.2", "gpt-6.3")):
+                # Flex is being wound down and is not offered on GPT-6.2 or 6.3.
                 tiers.update(flex=Decimal("0.5"))
         as_of = (
-            "2026-11-26"
+            "2026-12-20"
+            if model == "gpt-6.3-astra"
+            else "2026-11-26"
             if model in newest_models
             else "2026-10-03"
             if model in updated_models

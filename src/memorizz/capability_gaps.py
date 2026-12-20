@@ -121,6 +121,21 @@ CAPABILITIES: Tuple[Capability, ...] = (
         ),
     ),
 )
+#: Questions about this computer's drives ("how much space is left on my
+#: external drive"). The ``list_drives`` tool answers them by itself; an agent
+#: without it needs desktop control, whose server has the same tool. A drive
+#: has to be named as hardware: "storage" alone is also a database's.
+_SIZE_WORDS = r"(space|free|full|left|capacity|size|big|room|storage|much)"
+DRIVE_PATTERNS: Tuple[str, ...] = (
+    r"\b(disk|drive) space\b",
+    rf"(?=[^.?!\n]*\b{_SIZE_WORDS}\b)[^.?!\n]*"
+    r"\b(external|usb|hard|flash|thumb|backup|expansion|portable|startup|internal)"
+    r"[ -]?(drive|disk|storage|ssd|hdd)\b",
+    r"\b(space|storage|room)\b[^.?!\n]{0,30}\bon (my|this) "
+    r"(mac|macbook|computer|laptop|machine|drive|disk|ssd)\b",
+    r"\b(my|this) (mac|macbook|computer|laptop|machine)('s)? (storage|disk|drive)\b",
+)
+DRIVE_TOOL = "list_drives"
 #: Only a Mac can attach desktop control (``memorizz desktop serve``).
 _MAC_ONLY = {"desktop"}
 BY_ID = {capability.id: capability for capability in CAPABILITIES}
@@ -364,13 +379,28 @@ def missing(state: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [row for row in state if row["status"] != "enabled"]
 
 
-def suggest(query: str, state: Iterable[Dict[str, Any]]) -> List[str]:
-    """IDs of capabilities the request seems to need but the agent lacks."""
+def suggest(
+    query: str, state: Iterable[Dict[str, Any]], tools: Iterable[str] = ()
+) -> List[str]:
+    """IDs of capabilities the request seems to need but the agent lacks.
+
+    ``tools`` are the names of the agent's own tools: a question about a
+    drive needs desktop control only when ``list_drives`` is not among them.
+    """
     text = str(query or "").lower()
+    about_a_drive = any(re.search(p, text) for p in DRIVE_PATTERNS)
+    has_drive_tool = DRIVE_TOOL in set(tools or ())
     ids = []
     for row in missing(state):
         capability = BY_ID.get(row["id"])
-        if capability and any(re.search(p, text) for p in capability.patterns):
+        if capability is None:
+            continue
+        if capability.id == "desktop" and about_a_drive:
+            # "free space on my Mac" also reads as a request to use the Mac.
+            if not has_drive_tool:
+                ids.append(capability.id)
+            continue
+        if any(re.search(p, text) for p in capability.patterns):
             ids.append(capability.id)
     return ids
 

@@ -73,6 +73,15 @@ def test_the_newest_openai_and_anthropic_models_are_priced():
     small = {"input_tokens": 100_000, "output_tokens": 10_000}
     assert _cost("openai", "gpt-6.2-sol", **small) == Decimal("0.3")
     assert _cost("openai", "gpt-6.2-astra", **small) == Decimal("1.2")
+    # GPT-6.3 Astra: $8 in, $40 out; half on batch, double on fast, no flex.
+    assert _cost("openai", "gpt-6.3-astra", **small) == Decimal("1.2")
+    assert _cost("openai", "gpt-6.3-astra", service_tier="batch", **small) == Decimal(
+        "0.6"
+    )
+    assert _cost("openai", "gpt-6.3-astra", service_tier="fast", **small) == Decimal(
+        "2.4"
+    )
+    assert _cost("openai", "gpt-6.3-astra", service_tier="flex", **small) is None
     assert _cost("openai", "gpt-6.1-terra", **small) == Decimal("0.15")
     assert _cost("openai", "gpt-6.2-sol", service_tier="fast", **small) == Decimal(
         "0.6"

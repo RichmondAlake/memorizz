@@ -147,6 +147,29 @@ def _tolerate_origin_issuer_slash() -> None:
     oauth2.validate_metadata_issuer = validate
 
 
+class _NoSignInMidTurn(logging.Filter):
+    """Drops the SDK's log record for a sign-in MemoRizz chose not to start."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        error = record.exc_info[1] if record.exc_info else None
+        return "handler provided for authorization code grant" not in str(error)
+
+
+def _quiet_expected_sign_in_refusals() -> None:
+    """Keep one expected failure out of the terminal.
+
+    A tool call is made without the handlers that open a browser, so a saved
+    sign-in the server refuses ends in the SDK's "No redirect handler"
+    error. ``_safe_error`` turns that into "sign in again"; the SDK also
+    logs it with a traceback, which a host that sets up no logging (the CLI,
+    a notebook) prints in the middle of the answer. Other sign-in failures
+    are still logged.
+    """
+    sdk_log = logging.getLogger("mcp.client.auth.oauth2")
+    if not any(isinstance(item, _NoSignInMidTurn) for item in sdk_log.filters):
+        sdk_log.addFilter(_NoSignInMidTurn())
+
+
 def _sign_in_probe(tools: List[Any]) -> Optional[str]:
     """A read-only tool that takes no arguments, to trigger OAuth sign-in."""
     candidates = []
@@ -626,6 +649,7 @@ class MCPClientManager:
         from mcp.client.auth import OAuthClientProvider
 
         _tolerate_origin_issuer_slash()
+        _quiet_expected_sign_in_refusals()
 
         if not server.url or not server.auth.credential_ref:
             raise MCPConfigurationError("OAuth requires a URL and credential reference")

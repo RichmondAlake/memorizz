@@ -43,7 +43,7 @@ def test_models_lists_the_catalog_then_newer_models_for_the_key(monkeypatch):
     text = out.getvalue()
     assert "Models for openai:" in text
     listed = [line.strip("• ").strip() for line in text.splitlines() if "•" in line]
-    assert listed[:3] == ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"]
+    assert listed[:3] == ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra"]
     assert listed[-1] == "gpt-7-preview" and listed.count("gpt-6.1-sol") == 1
     assert "gpt-4o" not in listed
 

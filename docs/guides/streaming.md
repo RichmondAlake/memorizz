@@ -67,7 +67,10 @@ means the model called `request_capability` because the request needs
 something this agent lacks, such as `web_search`, `email`, `calendar`, `notes`,
 `code_execution` or `browser`. `capability.suggested` (with `capabilities`, a
 list of IDs) comes from a keyword check at the start of the turn, independent
-of the model, so small models that never call the tool still surface it. Hosts
+of the model, so small models that never call the tool still surface it. On a
+Mac, a question about a drive or disk space suggests `desktop`, whose server
+has a `list_drives` tool, unless the agent already has that tool (the terminal
+chat gives it one, as does `agent.with_this_computer(True)`). Hosts
 should read the current state from `memorizz.capability_gaps` (or the UI's
 `/api/agents/{id}/capabilities`) when rendering, since it changes as soon as
 something is enabled. A host that draws a control for connecting the missing

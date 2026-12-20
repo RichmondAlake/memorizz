@@ -918,13 +918,14 @@ def _parse_new_agent(session, text: str) -> tuple:
 
 
 def _ask_new_agent(session) -> Optional[tuple]:
-    """Ask for the model, then the prompt; None when cancelled. Without a
-    terminal there is nobody to ask, so the agent gets the defaults."""
+    """Ask for the model, the prompt, then the name; None when cancelled.
+    Without a terminal there is nobody to ask, so the agent gets the
+    defaults."""
     from . import picker
 
     console = _con(session)
     if not picker.picker_available(console):
-        return None, ""
+        return None, "", ""
     provider = session.provider_name
     if provider == "ollama":
         choices = [
@@ -948,16 +949,35 @@ def _ask_new_agent(session) -> Optional[tuple]:
 
         llm_config = llm_config_for(session, chosen["value"])
     try:
-        return llm_config, input("Prompt (Enter for the default): ").strip()
+        prompt = input(
+            "Prompt: what this agent should do (Enter for the default): "
+        ).strip()
+        # Asked for by itself: the name used to be cut from the prompt with
+        # nothing to say so, which read as the prompt having been the name.
+        usual = _agent_name_from(prompt) or _model_of(llm_config)
+        name = input(
+            f'Name (Enter for "{usual}"): '
+            if usual
+            else "Name (Enter to leave it unnamed): "
+        ).strip()
     except (EOFError, KeyboardInterrupt):
         return None
+    return llm_config, prompt, name
+
+
+def _model_of(llm_config: Optional[Dict]) -> Optional[str]:
+    return (llm_config or {}).get("model") or (llm_config or {}).get("deployment_name")
 
 
 def _agent_name_from(prompt: str) -> str:
     """A short name for /agents: the prompt's first sentence, less "You are a"."""
     sentence = re.split(r"[.!?\n]", prompt, maxsplit=1)[0]
     role = re.sub(r"^\s*you are\s+(an?\s+|the\s+)?", "", sentence, flags=re.IGNORECASE)
-    return role.strip()[:40].rstrip()
+    role = " ".join(role.split())
+    if len(role) <= 40:
+        return role
+    # Whole words: a name cut mid-word reads as a typing mistake.
+    return role[:41].rsplit(" ", 1)[0][:40].rstrip()
 
 
 def _new_agent(session, text: str) -> None:
@@ -969,6 +989,7 @@ def _new_agent(session, text: str) -> None:
     console = _con(session)
     if len(text) > 1 and text[0] == text[-1] and text[0] in "\"'":
         text = text[1:-1].strip()
+    name = ""
     if text:
         try:
             llm_config, prompt = _parse_new_agent(session, text)
@@ -983,11 +1004,9 @@ def _new_agent(session, text: str) -> None:
         if asked is None:
             console.print("[dim]No new agent.[/dim]")
             return
-        llm_config, prompt = asked
+        llm_config, prompt, name = asked
     config = llm_config or dict(session.llm_config)
-    model = llm_config and (
-        llm_config.get("model") or llm_config.get("deployment_name")
-    )
+    model = _model_of(llm_config)
     try:
         create_llm_provider(config)
     except Exception as exc:
@@ -999,13 +1018,20 @@ def _new_agent(session, text: str) -> None:
     agent = agent_factory.build_agent(session.provider, config, prompt)
     # Named after the build: a name given to the builder would derive the id
     # from it, and a second agent with that name would replace the first.
-    agent.name = _agent_name_from(prompt) or model or None
+    from_prompt = _agent_name_from(prompt)
+    agent.name = name or from_prompt or model or None
     agent.save()
     _switch_agent(session, agent)
+    # Say where a name nobody typed came from.
+    named_after = (
+        ""
+        if name or not agent.name
+        else f"named after its {'prompt' if from_prompt else 'model'} · "
+    )
     console.print(
         f"[green]Created agent[/green] [bold cyan]{escape(ui.agent_label(session))}[/]  "
         f"[dim]{escape(session.provider_name)}/{escape(session.model_name)} · "
-        f"{agent.agent_id[:8]} · /name to rename[/dim]"
+        f"{agent.agent_id[:8]} · {named_after}/name to rename[/dim]"
     )
     harness = harness_session.active_harness(session)
     if harness and model:

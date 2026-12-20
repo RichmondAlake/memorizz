@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.17.38 — 2026-12-20
+
+### Added
+
+- **The terminal chat can read this computer's drives.** A question about
+  disk space or an attached drive used to end in "I can't check the device
+  directly". The chat agent now has a `list_drives` tool: each drive's name,
+  size, used and free space, and on a Mac whether it is built in or external,
+  how it is connected and its format. It reads sizes only, never the files on
+  a drive, and works on macOS, Linux and Windows. The tool belongs to the
+  terminal session and is not saved with the agent, so the same agent opened
+  in the console or from Python does not have it;
+  `agent.with_this_computer(True)` turns it on there.
+- **Desktop control has the same `list_drives` tool**, with no approval and no
+  macOS permission, so an agent in the console can answer once desktop control
+  is on. On a Mac, a question about a drive or disk space now suggests desktop
+  control when the agent has no way to read drives.
+- **GPT-6.3 Astra is in the model pickers.** OpenAI's newest flagship
+  (`gpt-6.3-astra`, released 11 December 2026) is listed for OpenAI and for
+  OpenRouter, with its 1.05M-token context window and its prices ($8 in,
+  $0.40 cached and $40 out per million tokens; half on batch, double in fast
+  mode, no flex), so its turns show a cost. GPT-6.2 Astra moves down to the
+  GPT-6 group. Anthropic's newest models (Claude Fable 5.2, Opus 5.5,
+  Sonnet 5.5 and Haiku 5.5) were already listed and priced.
+
+### Changed
+
+- **`/agent new` asks for the name by itself.** It asked one question, for the
+  prompt, and then cut the agent's name from what was typed, so the prompt
+  looked as if it had been taken as the name. It now asks two: "Prompt: what
+  this agent should do" and "Name", which offers the name it would otherwise
+  use (from the prompt, or the model). Enter takes it; anything typed
+  replaces it. When nobody typed the name, the line that confirms the agent
+  says "named after its prompt" or "named after its model". A name taken from
+  a long prompt now ends on a whole word instead of at 40 characters.
+
+### Fixed
+
+- **A lapsed sign-in no longer prints a traceback into the answer.** When a
+  connected app's saved sign-in had stopped working, a tool call printed
+  `OAuth flow error` and a full traceback ending in "No redirect handler
+  provided for authorization code grant" in the middle of the reply, in the
+  terminal chat and in notebooks. The call already ended correctly (the agent
+  is told to stop and the chat offers the sign-in); only the MCP library's log
+  record leaked. That one record is now dropped. Other sign-in failures are
+  still logged.
+- **A free-space reading of a single block is flagged.** A large drive can
+  read as having one free block shortly after it is connected and a real
+  figure a little later. `list_drives` adds a note to read it again instead
+  of reporting the drive as full.
+
 ## 0.17.37 — 2026-12-15
 
 ### Changed

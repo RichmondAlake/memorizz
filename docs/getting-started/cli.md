@@ -153,14 +153,16 @@ In the chat, `/agent new` makes an agent and switches to it. What comes after
 
 | You type | You get |
 |---|---|
-| `/agent new` | A model picker, then a line for the prompt (Enter keeps the default). |
+| `/agent new` | A model picker, then two questions: the prompt (what the agent should do; Enter keeps the default) and the name (Enter takes the one offered, which comes from the prompt or the model). |
 | `/agent new gpt-6-luna` | An agent on that model, from any provider you have a key for. `anthropic:claude-opus-5-5` names the provider as well. |
 | `/agent new You are a careful code reviewer.` | An agent with that prompt, on the model you are using now. |
 | `/agent new claude-opus-5-5 You are a careful code reviewer.` | Both. |
 
-The agent gets its own memory and is named after its prompt or model (`/name`
-changes that). `memorizz` opens it next time. One word that isn't a model is
-refused as a likely typo, so a prompt needs at least two words.
+The agent gets its own memory. Given on one line, it is named after its prompt
+(the first sentence, in whole words up to 40 characters) or its model, and the
+line that confirms it says which; `/name` changes the name. `memorizz` opens
+the agent next time. One word that isn't a model is refused as a likely typo,
+so a prompt needs at least two words.
 
 Create a persisted agent without entering the REPL:
 
@@ -810,6 +812,27 @@ generic approval lifecycle:
 
 See the [Browser Control guide](../browser-control/index.md) for SDK, builder,
 UI, domain-policy, result, and custom-provider details.
+
+### Drives on this computer
+
+The chat agent can read the drives of the computer it runs on, so "how much
+space is left on my external drive?" or "is my Mac running out of disk
+space?" gets an answer. Its `list_drives` tool returns each drive's name,
+size, used and free space, and on a Mac whether it is built in or external,
+how it is connected and its format. It reads sizes only, never the files on
+a drive, and asks for no approval or permission. It works on macOS, Linux and
+Windows.
+
+The tool belongs to the terminal session and is not saved with the agent: the
+same agent opened in the console or from Python does not have it, because an
+agent there may be answering someone else from a server. In Python,
+`agent.with_this_computer(True)` turns it on and `with_this_computer(False)`
+turns it off. In the console, turn on [desktop control](#desktop-control-computer-use),
+whose server has the same tool.
+
+A large drive can read as having a single free block shortly after it is
+connected and a real figure a little later. `list_drives` flags that reading
+with a note instead of calling the drive full.
 
 ### Desktop control (computer use)
 

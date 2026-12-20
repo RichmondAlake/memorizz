@@ -20,7 +20,8 @@ INSTRUCTIONS = (
     "window as numbered elements without changing anything, so use it first; "
     "open_app is only for launching an app that list_apps does not show. "
     "open_url opens a link or deep link in an app, e.g. a Notion page link with "
-    "app='Notion' shows that page in the Notion app. Act by number "
+    "app='Notion' shows that page in the Notion app. list_drives gives each "
+    "drive's size and free space. Act by number "
     "with click, type_text, press_keys and scroll; each action returns the "
     "window again with new numbers, so always use the latest ones. Ask the user "
     "before sending, deleting, buying or posting anything."
@@ -89,6 +90,19 @@ def create_desktop_mcp_server(
         items of an open menu).
         """
         return run(lambda mac: mac.read_window(app, menus=include_menus, limit=limit))
+
+    @server.tool(annotations=look)
+    async def list_drives() -> str:
+        """List this Mac's drives: the built-in disk and any external, USB or
+        network drive attached, each with its size, used space and free space.
+
+        Use it for any question about storage, disk space or a drive the user
+        names. It reads sizes only, never the files on a drive, and needs no
+        permission from macOS.
+        """
+        from .. import this_computer
+
+        return this_computer.as_text(this_computer.drives())
 
     @server.tool(annotations=act)
     async def open_app(name: str) -> str:

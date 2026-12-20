@@ -324,7 +324,11 @@ def test_values_from_form_reads_unchecked_boxes_as_off():
 def test_the_model_picker_lists_current_openai_and_anthropic_models():
     openai = [model["value"] for model in LLM_MODEL_CATALOG["openai"]]
     anthropic = [model["value"] for model in LLM_MODEL_CATALOG["anthropic"]]
-    assert openai[:3] == ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"]
+    assert openai[:3] == ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra"]
+    assert "gpt-6.2-astra" in openai
+    assert "openai/gpt-6.3-astra" in [
+        model["value"] for model in LLM_MODEL_CATALOG["openrouter"]
+    ]
     assert anthropic[:4] == [
         "claude-fable-5-2",
         "claude-opus-5-5",

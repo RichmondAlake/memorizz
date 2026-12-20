@@ -67,7 +67,12 @@ def _filesystem_provider(tmp_path: Path) -> FileSystemProvider:
 
 
 def _structured(result):
-    return result["result"]["structuredContent"]["result"]
+    # MCP SDK 2.4 returns a tool's dict as it is; earlier 2.x releases wrap it
+    # in a single "result" key.
+    structured = result["result"]["structuredContent"]
+    if set(structured) == {"result"}:
+        return structured["result"]
+    return structured
 
 
 class _MCPFakeHarness(AgentHarness):

@@ -4089,7 +4089,11 @@ class MemAgent:
             return []
         try:
             state = self._capability_state()
-            ids = capability_gaps.suggest(query, state)
+            ids = capability_gaps.suggest(
+                query,
+                state,
+                tools=self.tool_manager.list_tools() if self.tool_manager else (),
+            )
         except Exception as exc:
             logger.debug("Capability suggestion skipped: %s", exc)
             return []
@@ -4414,6 +4418,33 @@ class MemAgent:
             self._register_capability_tools()
         elif "request_capability" in (self.tool_manager.list_tools() or []):
             self.tool_manager.remove_tool("request_capability")
+        return self
+
+    def with_this_computer(self, enabled: bool = True) -> "MemAgent":
+        """Whether the agent may read facts about the computer it runs on.
+
+        On, it has a ``list_drives`` tool: each drive's name, size, used and
+        free space (never the files on it). Off by default, because an agent
+        that answers other people runs on a server whose drives are not
+        theirs to see; the CLI turns it on, where the person asking sits at
+        this computer. It is a setting of the session, not saved with the
+        agent.
+        """
+        from .. import this_computer
+
+        self.this_computer = bool(enabled)
+        if not self.tool_manager:
+            return self
+        if self.this_computer:
+            # A saved copy (metadata, no function) must not stand in for it.
+            if not self.tool_manager.get_tool_callable(this_computer.TOOL_NAME):
+                self.tool_manager.add_tool(
+                    governed_tool(
+                        deterministic=False, side_effects=False, domains=("computer",)
+                    )(this_computer.list_drives)
+                )
+        elif this_computer.TOOL_NAME in (self.tool_manager.list_tools() or []):
+            self.tool_manager.remove_tool(this_computer.TOOL_NAME)
         return self
 
     def with_mcp_servers(

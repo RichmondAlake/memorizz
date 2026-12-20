@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import http.server
+import json
+import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -151,3 +155,113 @@ def test_the_agent_offers_the_sign_in_when_a_call_is_refused(monkeypatch):
         assert len(emitted) == 1
     finally:
         agent.close()
+
+
+class _RefusingServer(http.server.BaseHTTPRequestHandler):
+    """An MCP server that refuses the saved token and offers a fresh sign-in."""
+
+    def log_message(self, *args):
+        pass
+
+    def _json(self, status, body, headers=None):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        base = f"http://127.0.0.1:{self.server.server_port}"
+        if self.path.startswith("/.well-known/oauth-authorization-server"):
+            self._json(
+                200,
+                {
+                    "issuer": base,
+                    "authorization_endpoint": base + "/authorize",
+                    "token_endpoint": base + "/token",
+                    "registration_endpoint": base + "/register",
+                    "response_types_supported": ["code"],
+                    "grant_types_supported": ["authorization_code", "refresh_token"],
+                    "code_challenge_methods_supported": ["S256"],
+                },
+            )
+        else:
+            self._json(404, {})
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path == "/register":
+            self._json(201, {**json.loads(body or b"{}"), "client_id": "client-1"})
+        else:
+            self._json(401, {"error": "invalid_token"}, {"WWW-Authenticate": "Bearer"})
+
+
+@pytest.mark.unit
+def test_a_refused_sign_in_leaves_no_traceback_in_the_terminal(
+    tmp_path, monkeypatch, caplog
+):
+    """The SDK logs "OAuth flow error" with a traceback when a call is made
+    without the handlers that open a browser; the CLI printed it mid-answer."""
+    pytest.importorskip("mcp")
+    monkeypatch.setenv("MEMORIZZ_HOME", str(tmp_path))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RefusingServer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        manager = MCPClientManager(
+            owner_id="agent-4",
+            servers=[
+                {
+                    **NOTION,
+                    "url": f"http://127.0.0.1:{server.server_port}/mcp",
+                    "allow_private_network": True,
+                    "max_retries": 0,
+                }
+            ],
+        )
+        with caplog.at_level(logging.DEBUG, logger="mcp"):
+            result = manager.list_tools("notion")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # The call still ends in "sign in again"...
+    assert result["ok"] is False
+    assert "sign in to 'notion'" in str(result)
+    assert manager.connection_status("notion")["servers"][0]["state"] == (
+        "reauth_required"
+    )
+    # ...and nothing about it is logged as an error.
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.ERROR
+    ] == []
+
+
+@pytest.mark.unit
+def test_other_sign_in_failures_are_still_logged(tmp_path, monkeypatch, caplog):
+    pytest.importorskip("mcp")
+    from mcp.client.auth import oauth2
+    from mcp.client.auth.exceptions import OAuthFlowError
+
+    monkeypatch.setenv("MEMORIZZ_HOME", str(tmp_path))
+    manager = MCPClientManager(owner_id="agent-5", servers=[dict(NOTION)])
+    manager._oauth_provider(manager.get_server("notion"))
+
+    with caplog.at_level(logging.ERROR, logger="mcp"):
+        for message in (
+            "No redirect handler provided for authorization code grant",
+            "No callback handler provided for authorization code grant",
+            "Token exchange failed (500)",
+        ):
+            try:
+                raise OAuthFlowError(message)
+            except OAuthFlowError:
+                oauth2.logger.exception("OAuth flow error")
+
+    assert [str(record.exc_info[1]) for record in caplog.records] == [
+        "Token exchange failed (500)"
+    ]

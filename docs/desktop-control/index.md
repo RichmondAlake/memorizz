@@ -99,6 +99,7 @@ Then ask for something in plain words:
 |---|---|---|
 | `list_apps()` | The apps running on this Mac, and which one is in front. | Never |
 | `read_window(app, include_menus=False, limit=150)` | A running app's window as numbered elements. `app` defaults to the app used last; `include_menus` adds the menu bar and any open menu. | Never |
+| `list_drives()` | This Mac's drives (the built-in disk and any external, USB or network drive), each with its size, used and free space. Reads sizes only, never files, and needs no macOS permission. | Never |
 | `open_app(name)` | Launch an app that is not running (or switch to it), then read its window. | Yes |
 | `open_url(url, app=None)` | Open a link or deep link in an app, then read its window. `app="Notion"` opens a `notion.so` or `app.notion.com` page in the Notion app; without `app` the link opens where macOS usually opens it. `notion://`, `slack://` and `mailto:` links work too; `file:` links are refused. The app comes to the front. | Yes |
 | `click(element, double=False)` | Click a numbered element, then read the window again. | Yes |
