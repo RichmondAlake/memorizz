@@ -252,6 +252,58 @@ def test_no_rejects_and_ctrl_c_leaves_it_for_approvals(monkeypatch):
     assert "/approvals approve p2 richmond" in text
 
 
+def test_the_question_says_which_keys_to_press(monkeypatch):
+    agent = Approvals(OPEN)
+    session, asked, out = _chat(agent, ["y"], monkeypatch)
+    inline_approvals.ask(session, ["p1"])
+    shown = Console(file=StringIO(), width=200, color_system=None)
+    shown.print(asked[0], end="")
+    text = shown.file.getvalue()
+    # The keys used to be written as "[y/N]", which the console read as a
+    # style tag and dropped, leaving a question with no way to answer shown.
+    assert "y yes, this once" in text
+    assert "a yes, and don't ask again for desktop__open_url in this chat" in text
+    assert "n no" in text
+    assert "Type y, a or n, then press Enter (Enter alone means no):" in text
+
+
+def test_always_allows_that_tools_later_calls_without_asking(monkeypatch):
+    again = dict(OPEN, proposal_id="p3")
+    agent = Approvals(OPEN, then={"p1": CLICK, "p2": again})
+    # "a" for the first call, "y" for the click; the second open_url is not
+    # asked about at all.
+    session, asked, out = _chat(agent, ["a", "y"], monkeypatch)
+    inline_approvals.ask(session, ["p1"])
+    assert [call for call in agent.calls if call[0] == "approve"] == [
+        ("approve", "p1", "richmond"),
+        ("approve", "p2", "richmond"),
+        ("approve", "p3", "richmond"),
+    ]
+    assert len(asked) == 2
+    text = out.getvalue()
+    assert "will run without asking for the rest of this chat" in text
+    assert "Allowed without asking: desktop__open_url(" in text
+    assert inline_approvals.allowed_tools(session) == {("", "desktop__open_url")}
+
+    # /approvals auto lists it; /approvals auto off asks again.
+    commands.cmd_approvals(session, "auto")
+    assert "desktop__open_url" in out.getvalue().split("Opened")[-1]
+    commands.cmd_approvals(session, "auto off")
+    assert inline_approvals.allowed_tools(session) == set()
+    agent.rows["p4"] = dict(OPEN, proposal_id="p4", status="pending")
+    inline_approvals.ask(session, ["p4"])  # nobody answers: left pending
+    assert len(asked) == 3 and agent.rows["p4"]["status"] == "pending"
+
+
+def test_an_answer_that_is_not_a_choice_is_asked_again(monkeypatch):
+    agent = Approvals(OPEN)
+    session, asked, out = _chat(agent, ["yy", "ok", "Y"], monkeypatch)
+    inline_approvals.ask(session, ["p1"])
+    assert len(asked) == 3
+    assert agent.calls == [("approve", "p1", "richmond"), ("resume", "p1")]
+    assert "'yy' is not one of the choices." in out.getvalue()
+
+
 def test_a_long_argument_is_shortened_in_the_question():
     row = {"tool_name": "desktop__type_text", "arguments": {"text": "x" * 500}}
     assert len(inline_approvals.describe(row)) < 160

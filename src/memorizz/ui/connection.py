@@ -298,9 +298,10 @@ def schema_note(provider: Any) -> Optional[str]:
 
 def _forget_agent_status() -> None:
     """The sidebar's agent statuses belong to one store; drop them with it."""
-    from . import agent_status
+    from . import agent_status, harness_status
 
     agent_status.reset()
+    harness_status.reset()
 
 
 def disconnect_provider() -> None:

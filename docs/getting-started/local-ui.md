@@ -255,6 +255,27 @@ agent) is the first page under Operate.
   another agent's, when several share a memory) and how long ago it
   was. Replies streamed by this console are followed live; a run made
   elsewhere shows once its turn is stored.
+- **A reply you have not read.** When an agent has replied and you have not
+  opened that conversation since, its dot is green and its name is bold.
+  Opening the agent's playground reads it and the dot goes back to grey.
+  Read marks are kept in this browser, and replies from before it first
+  kept track count as read.
+- **What each harness is doing.** *Agent harnesses* lists, under its name,
+  the harnesses at work and the newest to answer, six at most: a Codex or
+  Claude Code session the plugin recorded, or a run started from this
+  console, the CLI or an agent. Each row names the harness and the folder
+  it works in, then shows the step it is on (*Running Bash*, *Thinking*,
+  *Needs approval*) or its last reply and its age. A reply you have not
+  opened turns the row green in the same way; opening the run reads it.
+  The list unfolds by itself when a harness is working, waiting for
+  approval or has a reply to read, and stays as you leave it once you fold
+  or unfold it with the arrow. A plugin session shows as working from the
+  moment you send it a prompt; one stopped mid-turn, or silent for half an
+  hour, goes back to its last reply.
+- **A folded group still tells you.** With a list folded, or the sidebar
+  folded to icons, a small dot on the group's icon says something in it
+  wants a look: amber for an approval, green for a reply to read, the
+  accent colour for work under way.
 - **Fold the sidebar.** ⌘B on a Mac, Ctrl+B elsewhere, or the arrow beside
   the logo. On a phone the same keys open and close the drawer.
 - **Search.** The field at the top of every page (⌘K on a Mac, Ctrl+K
@@ -477,10 +498,16 @@ keys are stored in the shared MemoRizz environment file; agent records retain
 only secret-free policy. Browser control remains disabled for an agent until it
 is selected in the create/edit form or Playground.
 
-When the model requests `browser_control`, Playground renders the exact task,
-arguments, policy reason, and proposal identifier. **Approve & resume** consumes
-that single-use proposal; **Reject** prevents execution. A model-visible
-`approved` or `confirm` field does not exist.
+When the model requests `browser_control`, or any other tool that needs
+approval, Playground opens a dialog with the tool, the policy reason and the
+exact arguments (the full JSON and its digest are one click away). **Allow
+once** consumes that single-use proposal and resumes the turn; **Don't allow**
+prevents execution. **Allow, and don't ask again** also lets that tool's later
+calls by this agent run without the dialog until the tab is closed: each call
+is still approved and recorded on its own, and **Ask me again for this tool**
+on its card turns the question back on. Closing the dialog decides nothing;
+the card in the conversation reopens it with **Review and decide**. A
+model-visible `approved` or `confirm` field does not exist.
 
 See the [Browser Control guide](../browser-control/index.md).
 

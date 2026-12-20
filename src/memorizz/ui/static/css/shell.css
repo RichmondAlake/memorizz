@@ -206,6 +206,9 @@ html.theme-light {
     align-items: center;
     gap: 7px;
     min-width: 0;
+    /* Room for the unread dot's ring, which the row's clipping would cut. */
+    margin-left: -4px;
+    padding-left: 4px;
 }
 
 .nav-agent-name {
@@ -231,6 +234,54 @@ html.theme-light {
 }
 
 .nav-agent-item[data-state="waiting"] .nav-agent-dot {
+    background: var(--accent-warning);
+}
+
+/* A reply nobody has read yet: green until the conversation is opened. */
+.nav-agent-item[data-unread="true"] .nav-agent-dot {
+    background: var(--accent-secondary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-secondary) 22%, transparent);
+}
+
+.nav-agent-item[data-unread="true"] .nav-agent-name {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.sidebar-nav .nav-agent-item[data-unread="true"] > span.nav-agent-status {
+    color: var(--text-secondary);
+}
+
+/* A group with nothing to list is its page's link and nothing more. */
+.nav-dropdown--bare > summary .nav-caret,
+.nav-dropdown--bare > .nav-dropdown-content {
+    display: none;
+}
+
+/* Folded (or the sidebar folded to icons), a group still says that something
+   in it wants a look: amber to approve, green to read, the accent at work. */
+.nav-dropdown[data-attention] > summary .nav-icon {
+    position: relative;
+}
+
+.nav-dropdown[data-attention]:not([open]) > summary .nav-icon::after,
+body.sidebar-collapsed .nav-dropdown[data-attention] > summary .nav-icon::after {
+    content: "";
+    position: absolute;
+    top: -3px;
+    right: -4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-secondary);
+    box-shadow: 0 0 0 2px var(--bg-secondary);
+}
+
+.nav-dropdown[data-attention="running"] > summary .nav-icon::after {
+    background: var(--accent-primary);
+}
+
+.nav-dropdown[data-attention="waiting"] > summary .nav-icon::after {
     background: var(--accent-warning);
 }
 

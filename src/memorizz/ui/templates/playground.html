@@ -155,8 +155,20 @@
     }
     .pg-approval-actions {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
         margin-top: 10px;
+    }
+    .pg-approval-actions [hidden],
+    .pg-approval-actions:not(:has(button:not([hidden]))) {
+        display: none;
+    }
+    .pg-approval-card.is-settled {
+        border-color: var(--border-color);
+        background: transparent;
+    }
+    .pg-approval-card.is-settled .pg-approval-card-title {
+        color: var(--text-secondary);
     }
     .pg-approval-status {
         margin-top: 8px;
@@ -4340,19 +4352,31 @@ const PG_STAGE_LABELS = {
     provider_retry: 'Asking the model again…',
 };
 
-async function pgLoadApprovalArguments(card, proposalId) {
-    const pre = card.querySelector('.pg-approval-args pre');
-    const hash = card.querySelector('.pg-approval-args code');
+// The exact arguments of a waiting call. The stream leaves them out of its
+// event, so they are read from the approval itself before anyone allows it.
+async function pgApprovalArguments(proposalId) {
+    const response = await fetch(`/api/agents/${encodeURIComponent(AGENT_ID)}/approvals?status=pending&limit=100`);
+    const body = await response.json();
+    const match = (body.approvals || []).find(function(item) { return item.proposal_id === proposalId; });
+    if (!match) throw new Error('not found');
+    return {arguments: match.arguments || {}, digest: match.argument_hash || ''};
+}
+
+// Tools answered "don't ask again" in this tab, for this agent. Each later
+// call is still approved and recorded on its own; the dialog is just skipped.
+const PG_AUTO_ALLOW_KEY = 'memorizzAutoAllow:' + AGENT_ID;
+function pgAutoAllowed() {
     try {
-        const response = await fetch(`/api/agents/${encodeURIComponent(AGENT_ID)}/approvals?status=pending&limit=100`);
-        const body = await response.json();
-        const match = (body.approvals || []).find(function(item) { return item.proposal_id === proposalId; });
-        if (!match) throw new Error('not found');
-        if (pre) pre.textContent = JSON.stringify(match.arguments || {}, null, 2);
-        if (hash && match.argument_hash) hash.textContent = match.argument_hash;
-    } catch (error) {
-        if (pre) pre.textContent = 'Could not load the arguments. Check them under Approvals before approving.';
+        const tools = JSON.parse(sessionStorage.getItem(PG_AUTO_ALLOW_KEY) || '[]');
+        return Array.isArray(tools) ? tools : [];
+    } catch (_) {
+        return [];
     }
+}
+function pgSetAutoAllowed(tool, allowed) {
+    const tools = pgAutoAllowed().filter(function(name) { return name !== tool; });
+    if (allowed) tools.push(tool);
+    try { sessionStorage.setItem(PG_AUTO_ALLOW_KEY, JSON.stringify(tools)); } catch (_) {}
 }
 
 function renderApprovalCard(messageContainer, payload) {
@@ -4361,47 +4385,39 @@ function renderApprovalCard(messageContainer, payload) {
     const body = messageContainer && messageContainer.querySelector('.pg-message-body');
     if (!proposal || !body) return;
 
+    const tool = String(proposal.tool_name || 'unknown');
+    const proposalId = String(proposal.proposal_id || '');
+    // The card stays in the conversation as the record of the pause; the
+    // question itself is asked in a dialog, which this card can reopen.
     const card = document.createElement('div');
     card.className = 'pg-approval-card';
-    const argsText = JSON.stringify(proposal.arguments || {}, null, 2);
+    card.dataset.proposal = proposalId;
     card.innerHTML = `
-        <div class="pg-approval-card-title">Human approval required</div>
-        <div><strong>Tool:</strong> <code>${escapeHtml(String(proposal.tool_name || 'unknown'))}</code></div>
-        <div><strong>Policy:</strong> ${escapeHtml(String(proposal.policy_reason || 'Host approval required'))}</div>
-        <div><strong>Expires:</strong> ${escapeHtml(String(proposal.expires_at || 'unknown'))}</div>
-        <details class="pg-approval-args" open>
-            <summary>Exact arguments and digest</summary>
-            <pre>${escapeHtml(proposal.arguments ? argsText : 'Loading…')}</pre>
-            <div><code>${escapeHtml(String(proposal.argument_hash || ''))}</code></div>
-        </details>
+        <div class="pg-approval-card-title">Needs your approval</div>
+        <div class="pg-approval-what"><code>${escapeHtml(tool)}</code> is waiting for you to allow it.</div>
         <div class="pg-approval-actions">
-            <button type="button" class="btn btn-primary pg-approval-approve">Approve &amp; resume</button>
-            <button type="button" class="btn btn-secondary pg-approval-reject">Reject</button>
+            <button type="button" class="btn btn-primary pg-approval-review">Review and decide</button>
+            <button type="button" class="btn btn-secondary pg-approval-ask-again" hidden>Ask me again for this tool</button>
         </div>
         <div class="pg-approval-status" aria-live="polite"></div>
     `;
     body.appendChild(card);
 
-    const approveButton = card.querySelector('.pg-approval-approve');
-    const rejectButton = card.querySelector('.pg-approval-reject');
+    const reviewButton = card.querySelector('.pg-approval-review');
+    const askAgainButton = card.querySelector('.pg-approval-ask-again');
     const status = card.querySelector('.pg-approval-status');
-    const proposalId = String(proposal.proposal_id || '');
-    // The stream leaves arguments out of the event; show exactly what will be
-    // sent before anyone approves it.
-    if (!proposal.arguments && proposalId) void pgLoadApprovalArguments(card, proposalId);
+    let settled = false;
 
-    async function decide(action) {
-        let savedApprover = 'local-ui';
-        try { savedApprover = localStorage.getItem('memorizzApproverId') || savedApprover; } catch (_) {}
-        const approverId = await MemorizzDialogs.prompt(action === 'approve' ? 'Approve this call?' : 'Reject this call?', {
-            detail: 'The decision is recorded under this identity.',
-            label: 'Approver identity (email or operator ID)', value: savedApprover, required: true,
-            confirmLabel: action === 'approve' ? 'Approve' : 'Reject',
-        });
-        if (approverId === null) return;
-        try { localStorage.setItem('memorizzApproverId', approverId.trim()); } catch (_) {}
-        approveButton.disabled = true;
-        rejectButton.disabled = true;
+    function savedApprover() {
+        try { return localStorage.getItem('memorizzApproverId') || 'local-ui'; } catch (_) { return 'local-ui'; }
+    }
+
+    // `recorded` runs once the decision is stored and before the turn is
+    // resumed, so a "don't ask again" already covers the calls resuming raises.
+    async function decide(action, approverId, recorded) {
+        approverId = String(approverId || savedApprover()).trim();
+        try { localStorage.setItem('memorizzApproverId', approverId); } catch (_) {}
+        reviewButton.disabled = true;
         status.textContent = action === 'approve' ? 'Recording approval…' : 'Rejecting…';
         try {
             const decisionResponse = await fetch(
@@ -4409,19 +4425,23 @@ function renderApprovalCard(messageContainer, payload) {
                 {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ approver_id: approverId.trim() }),
+                    body: JSON.stringify({ approver_id: approverId }),
                 },
             );
             const decision = await decisionResponse.json();
             if (!decisionResponse.ok) {
                 throw new Error(decision.detail || `HTTP ${decisionResponse.status}`);
             }
+            settled = true;
+            reviewButton.hidden = true;
+            card.classList.add('is-settled');
+            if (recorded) recorded();
             if (action === 'reject') {
-                status.textContent = `Rejected by ${approverId.trim()}. No tool was executed.`;
-                return;
+                status.textContent = `Not allowed by ${approverId}. No tool was executed.`;
+                return true;
             }
 
-            status.textContent = 'Approved. Resuming the saved checkpoint…';
+            status.textContent = 'Allowed. Resuming the saved checkpoint…';
             const resumeResponse = await fetch(
                 `/api/agents/${encodeURIComponent(AGENT_ID)}/approvals/${encodeURIComponent(proposalId)}/resume`,
                 { method: 'POST' },
@@ -4430,13 +4450,13 @@ function renderApprovalCard(messageContainer, payload) {
             if (!resumeResponse.ok) {
                 throw new Error(resumed.detail || `HTTP ${resumeResponse.status}`);
             }
-            status.textContent = `Approved and consumed by ${approverId.trim()}.`;
+            status.textContent = `Allowed by ${approverId}, and run.`;
             const evidence = resumed.result;
             const resultValue = evidence && typeof evidence === 'object'
                 ? (evidence.assistant_response ?? evidence.tool_result ?? evidence)
                 : evidence;
             // The resumed turn can stop at another call that needs approval.
-            // That is a card to answer, not a result to print.
+            // That is a question to answer, not a result to print.
             let waiting = null;
             [resultValue, evidence && evidence.tool_result, evidence].forEach(function(value) {
                 if (waiting || !value) return;
@@ -4446,7 +4466,8 @@ function renderApprovalCard(messageContainer, payload) {
                 if (value && typeof value === 'object' && value.error_code === 'approval_required' && value.proposal) waiting = value.proposal;
             });
             const resultText = waiting
-                ? `The approved step ran. The next step, \`${waiting.tool_name || 'a tool call'}\`, also needs your approval.`
+                ? `The approved step ran. The next step, \`${waiting.tool_name || 'a tool call'}\`, `
+                    + (pgAutoAllowed().includes(String(waiting.tool_name)) ? 'runs without asking.' : 'also needs your approval.')
                 : typeof resultValue === 'string'
                     ? resultValue
                     : JSON.stringify(resultValue, null, 2);
@@ -4456,15 +4477,61 @@ function renderApprovalCard(messageContainer, payload) {
             (resumed.displays || []).forEach(function(display) {
                 if (window.pgDisplays && resumedMessage) window.pgDisplays.render(resumedMessage, display);
             });
+            return true;
         } catch (err) {
-            status.textContent = `Approval action failed: ${err.message}`;
-            approveButton.disabled = false;
-            rejectButton.disabled = false;
+            status.textContent = `That did not go through: ${err.message}`;
+            if (!settled) reviewButton.disabled = false;
+            return false;
         }
     }
 
-    approveButton.addEventListener('click', () => decide('approve'));
-    rejectButton.addEventListener('click', () => decide('reject'));
+    let asking = false;
+    async function review() {
+        if (settled || asking) return;
+        asking = true;
+        const answer = await MemorizzDialogs.approval({
+            tool: tool,
+            reason: proposal.policy_reason,
+            arguments: proposal.arguments,
+            digest: proposal.argument_hash,
+            approver: savedApprover(),
+            loadArguments: function() { return pgApprovalArguments(proposalId); },
+            alwaysNote: `“Don’t ask again” covers later calls to ${tool} by this agent until this tab is closed. Closing this dialog leaves the step waiting.`,
+        });
+        asking = false;
+        if (!answer) {
+            status.textContent = 'Still waiting. Nothing runs until you decide.';
+            return;
+        }
+        const always = answer.action === 'always';
+        // Only a call that was allowed stops later ones from asking.
+        const done = await decide(
+            answer.action === 'reject' ? 'reject' : 'approve',
+            answer.approver,
+            always ? function() { pgSetAutoAllowed(tool, true); } : null,
+        );
+        if (always && pgAutoAllowed().includes(tool)) {
+            if (done) status.textContent += ` Later calls to ${tool} in this tab run without asking.`;
+            askAgainButton.hidden = false;
+        }
+    }
+
+    reviewButton.addEventListener('click', review);
+    askAgainButton.addEventListener('click', function() {
+        pgSetAutoAllowed(tool, false);
+        askAgainButton.hidden = true;
+        status.textContent = `${tool} asks again from the next call.`;
+    });
+
+    if (pgAutoAllowed().includes(tool)) {
+        // Answered "don't ask again" earlier in this tab.
+        card.querySelector('.pg-approval-card-title').textContent = 'Allowed without asking';
+        card.querySelector('.pg-approval-what').innerHTML = `<code>${escapeHtml(tool)}</code> runs without asking in this tab.`;
+        askAgainButton.hidden = false;
+        void decide('approve');
+    } else {
+        void review();
+    }
 }
 
 function closeTokenTooltip() {

@@ -153,13 +153,17 @@ that names the exact tool and arguments, and nothing runs until you decide. In
 the chat, the turn stops and asks:
 
 ```text
-Allow desktop__open_url(url="https://app.notion.com/p/8e5d…", app="Notion")? [y/N] y
+Allow desktop__open_url(url="https://app.notion.com/p/8e5d…", app="Notion")?
+  y yes, this once    a yes, and don't ask again for desktop__open_url in this chat    n no
+Type y, a or n, then press Enter (Enter alone means no): y
 Opened THE ALGORITHM in your Notion desktop app.
 ```
 
-Yes runs that exact call and lets the agent carry on; when it reaches the next
-action it asks again. Anything else declines it. Ctrl-C leaves the proposal
-pending, to decide later with the `/approvals` commands:
+`y` runs that exact call and lets the agent carry on; when it reaches the next
+action it asks again. `a` does the same and stops asking about that tool for
+the rest of the chat (`/approvals auto off` asks again). `n`, or Enter alone,
+declines it. Ctrl-C leaves the proposal pending, to decide later with the
+`/approvals` commands:
 
 ```text
 /approvals pending

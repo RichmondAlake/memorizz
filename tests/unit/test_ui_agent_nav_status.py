@@ -180,7 +180,7 @@ def test_sidebar_agent_rows_carry_a_status_line(client):
 def test_command_b_folds_the_sidebar():
     script = (UI / "static" / "js" / "app.js").read_text()
     handler = script[script.index("// ⌘B on a Mac") :]
-    handler = handler[: handler.index("initializeAgentNavStatus(storage)")]
+    handler = handler[: handler.index("initializeAgentNavStatus(storage")]
     assert 'event.key.toLowerCase() !== "b"' in handler
     assert "setSidebarCollapsed(!body.classList" in handler
     # Bold in a rich-text editor keeps its keys.

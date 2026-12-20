@@ -41,8 +41,8 @@
     <link rel="stylesheet" href="/static/css/styles.css?v=48">
     {% block head %}{% endblock %}
     <link rel="stylesheet" href="/static/css/console.css?v=38">
-    <link rel="stylesheet" href="/static/css/components/dialogs.css?v=4">
-    <link rel="stylesheet" href="/static/css/shell.css?v=13">
+    <link rel="stylesheet" href="/static/css/components/dialogs.css?v=5">
+    <link rel="stylesheet" href="/static/css/shell.css?v=14">
 </head>
 <body{% block body_attrs %}{% endblock %}{% if ui_conn.read_only %} data-read-only="true" data-read-only-tooltip="{{ ui_conn.read_only_tooltip }}" data-read-only-allow="{{ ui_conn.allowed_posts|join(' ') }}"{% endif %}{% if ui_conn.guest %} data-guest="true" data-guest-pages="{{ ui_conn.guest.pages|join(' ') }}"{% endif %}>
     <script>if (document.documentElement.classList.contains('theme-light')) document.body.classList.add('theme-light');</script>
@@ -179,7 +179,8 @@
                     </summary>
                     <div class="nav-dropdown-content">
                         {% for nav_agent in agents_nav %}
-                        {#- The dot, age and second line are filled by app.js from /api/nav/agent-status. -#}
+                        {#- The dot, age and second line are filled by app.js from /api/nav/agent-status.
+                            The dot is green while the agent's last reply has not been read. -#}
                         <a href="/agents/{{ nav_agent.agent_id }}/playground" class="nav-item nav-item--sub nav-agent-item {% if nav_agent.agent_id == active_agent_id %}active{% endif %}" data-nav-agent="{{ nav_agent.agent_id }}">
                             <span class="nav-agent-head">
                                 <span class="nav-agent-dot" aria-hidden="true"></span>
@@ -207,16 +208,23 @@
                 </a>
                 {% endif %}
 
-                <a href="/harnesses" class="nav-item {% if active_page == 'harnesses' %}active{% endif %}">
-                    <span class="nav-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="3" y="4" width="18" height="16" rx="3"/>
-                            <path d="m7 9 3 3-3 3"/>
-                            <path d="M13 15h4"/>
-                        </svg>
-                    </span>
-                    <span>Agent harnesses</span>
-                </a>
+                {#- The harnesses at work and the newest to answer, listed by
+                    app.js from /api/nav/harness-status. With none, the group
+                    is its page's link and nothing more. -#}
+                <details class="nav-dropdown nav-dropdown--bare" data-nav-harnesses {% if active_page == 'harnesses' %}open{% endif %}>
+                    <summary class="nav-item nav-dropdown-toggle {% if active_page == 'harnesses' %}active nav-dropdown-toggle--page{% endif %}" data-nav-href="/harnesses" title="Agent harnesses: open the harnesses page">
+                        <span class="nav-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="4" width="18" height="16" rx="3"/>
+                                <path d="m7 9 3 3-3 3"/>
+                                <path d="M13 15h4"/>
+                            </svg>
+                        </span>
+                        <span>Agent harnesses</span>
+                        <span class="nav-caret" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+                    </summary>
+                    <div class="nav-dropdown-content" data-nav-harness-list></div>
+                </details>
 
                 {{ extension_nav('Build') }}
 
@@ -662,9 +670,9 @@
     {% endif %}
     {% endblock %}
 
-    <script src="/static/js/page-dialogs.js?v=3" defer></script>
+    <script src="/static/js/page-dialogs.js?v=4" defer></script>
     <script src="/static/js/select.js?v=2" defer></script>
-    <script src="/static/js/app.js?v=32" defer></script>
+    <script src="/static/js/app.js?v=33" defer></script>
     <script src="/static/js/monitor.js?v=3" defer></script>
     <script src="/static/js/shell-menus.js?v=3" defer></script>
     {% block scripts %}{% endblock %}

@@ -1431,6 +1431,8 @@
                     active = body.active;
                     if (body.fingerprint !== live.dataset.fingerprint) {
                         live.dataset.fingerprint = body.fingerprint;
+                        // The sidebar's harness rows catch up with the page.
+                        window.dispatchEvent(new Event('memorizz:harness-activity'));
                         await refreshInPlace();
                     }
                     live.textContent = active ? 'Live' : '';

@@ -101,6 +101,7 @@
     const harnessSelect = document.getElementById('hxc-harness');
     const agentSelect = document.getElementById('hxc-agent');
     let turns = data.turns;
+    let wasBusy = null;
     const trajectories = new Map();
     const openSteps = new Set();
     const APPROVER_KEY = 'memorizz.harness.approver';
@@ -205,6 +206,8 @@
         });
         tick();
         const busy = turns.some(turn => turn.group === 'active' || turn.status === 'pending_approval');
+        // The sidebar's row for this conversation follows it starting and ending.
+        if (busy !== wasBusy) { wasBusy = busy; window.dispatchEvent(new Event('memorizz:harness-activity')); }
         if (send) send.disabled = busy;
         const running = turns.find(turn => turn.group === 'active');
         if (stop) { stop.hidden = !running; stop.dataset.runId = running ? running.run_id : ''; }

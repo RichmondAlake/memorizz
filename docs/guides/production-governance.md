@@ -206,8 +206,11 @@ agent.reject(proposal_id, approver_id="operator@example.com")
 agent.cancel_approval(proposal_id, approver_id="operator@example.com")
 ```
 
-The local Playground renders the exact proposal with **Approve & resume** and
-**Reject** controls. The JSON routes live under
+The local Playground asks about the exact proposal in a dialog: **Allow
+once**, **Allow, and don't ask again** (that tool, that agent, until the tab
+is closed; every call is still approved and recorded one by one) or **Don't
+allow**. The terminal chat asks the same three ways (`y`, `a`, `n`). The JSON
+routes live under
 `/api/agents/{agent_id}/approvals`. MCP-specific CLI/UI approval flows remain
 available and use the same durable store semantics.
 

@@ -220,7 +220,9 @@ function initializeMemorizzUI() {
         }
     });
 
-    initializeAgentNavStatus(storage);
+    const navMarks = navReadMarks(storage);
+    initializeAgentNavStatus(storage, navMarks);
+    initializeHarnessNavStatus(storage, navMarks);
 
     if (themeToggleBtn) {
         themeToggleBtn.addEventListener("click", function() {
@@ -673,51 +675,131 @@ function initializeCommandPalette() {
     });
 }
 
+// What has been read in the sidebar. A row is unread while its last reply is
+// newer than the last one seen there; replies from before this browser first
+// kept track count as read.
+function navReadMarks(storage) {
+    const key = "memorizz_ui_nav_read";
+    const KEEP = 300;
+
+    function load() {
+        let marks = null;
+        try {
+            marks = JSON.parse(storage.get(key) || "null");
+        } catch (_) {}
+        if (!marks || typeof marks !== "object" || typeof marks.since !== "number") {
+            marks = { since: Date.now() / 1000, seen: {} };
+            storage.set(key, JSON.stringify(marks));
+        }
+        if (!marks.seen || typeof marks.seen !== "object") marks.seen = {};
+        return marks;
+    }
+
+    return {
+        unread: function(id, status) {
+            if (!status || status.state !== "idle" || status.role !== "assistant" || !status.at) return false;
+            const marks = load();
+            return status.at > (marks.seen[id] || marks.since);
+        },
+        read: function(id, at) {
+            if (!id || !at) return;
+            const marks = load();
+            if ((marks.seen[id] || 0) >= at) return;
+            marks.seen[id] = at;
+            const ids = Object.keys(marks.seen);
+            if (ids.length > KEEP) {
+                ids.sort(function(a, b) { return marks.seen[a] - marks.seen[b]; })
+                    .slice(0, ids.length - KEEP)
+                    .forEach(function(old) { delete marks.seen[old]; });
+            }
+            storage.set(key, JSON.stringify(marks));
+        },
+    };
+}
+
+function navAge(at) {
+    if (!at) return "";
+    const seconds = Math.max(0, Date.now() / 1000 - at);
+    if (seconds < 60) return "now";
+    if (seconds < 3600) return Math.floor(seconds / 60) + "m";
+    if (seconds < 86400) return Math.floor(seconds / 3600) + "h";
+    if (seconds < 86400 * 30) return Math.floor(seconds / 86400) + "d";
+    return Math.floor(seconds / (86400 * 30)) + "mo";
+}
+
+// One row's dot, age, second line and spoken label, from its status.
+function paintNavRow(row, name, status, unread) {
+    const line = row.querySelector(".nav-agent-status");
+    const when = row.querySelector(".nav-agent-age");
+    if (!status) {
+        row.removeAttribute("data-state");
+        row.removeAttribute("data-unread");
+        line.hidden = true;
+        when.textContent = "";
+        return;
+    }
+    const state = status.state || "idle";
+    row.dataset.state = state;
+    if (unread) row.dataset.unread = "true";
+    else row.removeAttribute("data-unread");
+    const text = state === "running" ? (status.text || "Working") + "…" : status.text || "";
+    if (line.textContent !== text) line.textContent = text;
+    line.hidden = !text;
+    // A reply in progress has no age; its step says enough.
+    when.textContent = state === "running" ? "" : navAge(status.at);
+    const label = state === "running" ? "working" : state === "waiting" ? "needs approval" : unread ? "new reply" : "";
+    row.setAttribute("aria-label", name + (label ? ", " + label : "") + (text ? ". " + text : ""));
+    row.title = text ? name + " — " + text : name;
+}
+
+// A folded group (or the sidebar folded to icons) still says that something
+// in it wants a look: a call to approve, a reply not read, or work under way.
+function paintNavAttention(group, rows) {
+    if (!group) return "";
+    function any(test) { return rows.some(test); }
+    const value = any(function(row) { return row.dataset.state === "waiting"; }) ? "waiting"
+        : any(function(row) { return row.dataset.unread === "true"; }) ? "unread"
+        : any(function(row) { return row.dataset.state === "running"; }) ? "running" : "";
+    if (value) group.dataset.attention = value;
+    else group.removeAttribute("data-attention");
+    return value;
+}
+
 // Each agent in the sidebar shows what it is doing now, or what it last said.
-function initializeAgentNavStatus(storage) {
+// Its dot turns green when it has replied and the reply has not been read;
+// opening the agent's playground reads it.
+function initializeAgentNavStatus(storage, marks) {
     const rows = Array.from(document.querySelectorAll(".nav-agent-item[data-nav-agent]"));
     if (!rows.length) return;
+    const group = rows[0].closest(".nav-dropdown");
     const cacheKey = "memorizz_ui_agent_nav_status";
     const ids = rows.map(function(row) { return row.dataset.navAgent; });
     const FAST = 3000, SLOW = 20000;
     let timer = null, busy = false, inFlight = false, latest = {};
+    let path = window.location.pathname;
+    try {
+        path = decodeURIComponent(path);
+    } catch (_) {}
 
-    function age(at) {
-        if (!at) return "";
-        const seconds = Math.max(0, Date.now() / 1000 - at);
-        if (seconds < 60) return "now";
-        if (seconds < 3600) return Math.floor(seconds / 60) + "m";
-        if (seconds < 86400) return Math.floor(seconds / 3600) + "h";
-        if (seconds < 86400 * 30) return Math.floor(seconds / 86400) + "d";
-        return Math.floor(seconds / (86400 * 30)) + "mo";
+    function reading(id) {
+        return !document.hidden && path.indexOf("/agents/" + id + "/playground") === 0;
     }
 
     function paint(statuses) {
         latest = statuses || {};
         busy = false;
         rows.forEach(function(row) {
-            const status = latest[row.dataset.navAgent];
-            const line = row.querySelector(".nav-agent-status");
-            const when = row.querySelector(".nav-agent-age");
-            const name = row.querySelector(".nav-agent-name").textContent.trim();
-            if (!status) {
-                row.removeAttribute("data-state");
-                line.hidden = true;
-                when.textContent = "";
-                return;
+            const id = row.dataset.navAgent;
+            const status = latest[id];
+            if (status && (status.state || "idle") !== "idle") busy = true;
+            let unread = marks.unread(id, status);
+            if (unread && reading(id)) {
+                marks.read(id, status.at);
+                unread = false;
             }
-            const state = status.state || "idle";
-            if (state !== "idle") busy = true;
-            row.dataset.state = state;
-            const text = state === "running" ? (status.text || "Working") + "…" : status.text || "";
-            if (line.textContent !== text) line.textContent = text;
-            line.hidden = !text;
-            // A reply in progress has no age; its step says enough.
-            when.textContent = state === "running" ? "" : age(status.at);
-            const label = state === "running" ? "working" : state === "waiting" ? "needs approval" : "";
-            row.setAttribute("aria-label", name + (label ? ", " + label : "") + (text ? ". " + text : ""));
-            row.title = text ? name + " — " + text : name;
+            paintNavRow(row, row.querySelector(".nav-agent-name").textContent.trim(), status, unread);
         });
+        paintNavAttention(group, rows);
     }
 
     function schedule() {
@@ -749,8 +831,150 @@ function initializeAgentNavStatus(storage) {
     document.addEventListener("visibilitychange", function() {
         if (!document.hidden) refresh();
     });
+    // Another tab read a reply: this one's dot goes too.
+    window.addEventListener("storage", function(event) {
+        if (event.key === "memorizz_ui_nav_read") paint(latest);
+    });
     // A page that starts or ends a reply asks for the sidebar to catch up now.
     window.addEventListener("memorizz:agent-activity", function() {
+        busy = true;
+        window.setTimeout(refresh, 250);
+    });
+    refresh();
+}
+
+// The harnesses at work and the newest to answer, under "Agent harnesses":
+// a Codex or Claude Code session, or a run started here. Each row shows the
+// step it is on or its last reply, and turns green on a reply not yet read;
+// opening the run reads it.
+function initializeHarnessNavStatus(storage, marks) {
+    const group = document.querySelector("[data-nav-harnesses]");
+    const list = group && group.querySelector("[data-nav-harness-list]");
+    if (!list || document.body.dataset.guest === "true") return;
+    const cacheKey = "memorizz_ui_harness_nav_status";
+    const openKey = "memorizz_ui_harness_nav_open";
+    const FAST = 3000, SLOW = 20000;
+    const elements = new Map();
+    const summary = group.querySelector("summary");
+    const ownPage = summary.classList.contains("nav-dropdown-toggle--page");
+    let timer = null, busy = false, inFlight = false, latest = [];
+
+    // Whether this page is the row's run or conversation.
+    function open(row) {
+        const here = window.location.pathname;
+        if (row.run_id && here === "/harnesses/runs/" + row.run_id) return true;
+        if (here !== "/harnesses/chat") return false;
+        const query = new URLSearchParams(window.location.search);
+        return Boolean(
+            (row.conversation_id && query.get("conversation") === row.conversation_id)
+            || (row.run_id && query.get("from") === row.run_id)
+        );
+    }
+
+    function element(row) {
+        let link = elements.get(row.key);
+        if (link) return link;
+        link = document.createElement("a");
+        link.className = "nav-item nav-item--sub nav-agent-item nav-harness-item";
+        link.dataset.navHarness = row.key;
+        const head = document.createElement("span");
+        head.className = "nav-agent-head";
+        ["nav-agent-dot", "nav-agent-name", "nav-agent-age"].forEach(function(name) {
+            const part = document.createElement("span");
+            part.className = name;
+            if (name === "nav-agent-dot") part.setAttribute("aria-hidden", "true");
+            head.append(part);
+        });
+        const line = document.createElement("span");
+        line.className = "nav-agent-status";
+        line.hidden = true;
+        link.append(head, line);
+        elements.set(row.key, link);
+        return link;
+    }
+
+    function paint(rows) {
+        latest = Array.isArray(rows) ? rows.filter(function(row) { return row && row.key; }) : [];
+        busy = false;
+        const shown = latest.map(function(row) {
+            const link = element(row);
+            if (link.getAttribute("href") !== row.href) link.setAttribute("href", row.href || "/harnesses");
+            const name = link.querySelector(".nav-agent-name");
+            if (name.textContent !== row.name) name.textContent = row.name || "Harness";
+            if ((row.state || "idle") !== "idle") busy = true;
+            const here = open(row);
+            let unread = marks.unread(row.key, row);
+            // Read only when the page is in front of someone.
+            if (unread && here && !document.hidden) {
+                marks.read(row.key, row.at);
+                unread = false;
+            }
+            link.classList.toggle("active", here);
+            paintNavRow(link, row.name || "Harness", row, unread);
+            if (row.task) link.title = row.name + " · " + row.task + (link.querySelector(".nav-agent-status").textContent ? " — " + link.querySelector(".nav-agent-status").textContent : "");
+            return link;
+        });
+        const current = Array.from(list.children);
+        if (current.length !== shown.length || current.some(function(node, index) { return node !== shown[index]; })) {
+            list.replaceChildren.apply(list, shown);
+        }
+        elements.forEach(function(link, key) {
+            if (shown.indexOf(link) === -1) elements.delete(key);
+        });
+        group.classList.toggle("nav-dropdown--bare", !shown.length);
+        // With one of its runs open, the group marks that row, not itself.
+        if (ownPage) {
+            summary.classList.toggle("nav-dropdown-toggle--page", !shown.some(function(link) {
+                return link.classList.contains("active");
+            }));
+        }
+        const attention = paintNavAttention(group, shown);
+        // Folded by hand, the list stays folded; otherwise it unfolds when
+        // it was left unfolded, or when something in it wants a look.
+        const kept = storage.get(openKey);
+        if (shown.length && kept !== "0" && (kept === "1" || attention)) group.open = true;
+    }
+
+    function schedule() {
+        window.clearTimeout(timer);
+        if (document.hidden) return;
+        timer = window.setTimeout(refresh, busy ? FAST : SLOW);
+    }
+
+    function refresh() {
+        if (inFlight) return;
+        inFlight = true;
+        fetch("/api/nav/harness-status", { headers: { Accept: "application/json" } })
+            .then(function(response) { return response.ok ? response.json() : null; })
+            .then(function(data) {
+                if (!data || !Array.isArray(data.harnesses)) return;
+                paint(data.harnesses);
+                storage.set(cacheKey, JSON.stringify(data.harnesses));
+            })
+            .catch(function() {})
+            .then(function() { inFlight = false; schedule(); });
+    }
+
+    // The caret (or Space on the group) is the person folding the list; the
+    // group's name opens its page, which is not a choice about the list.
+    summary.addEventListener("click", function(event) {
+        if (!event.target.closest(".nav-caret") && event.detail !== 0) return;
+        window.setTimeout(function() { storage.set(openKey, group.open ? "1" : "0"); }, 0);
+    });
+
+    try {
+        const cached = JSON.parse(storage.get(cacheKey) || "null");
+        if (cached) paint(cached);
+    } catch (_) {}
+
+    document.addEventListener("visibilitychange", function() {
+        if (!document.hidden) refresh();
+    });
+    window.addEventListener("storage", function(event) {
+        if (event.key === "memorizz_ui_nav_read") paint(latest);
+    });
+    // The harness pages say when a run starts, ends or is opened.
+    window.addEventListener("memorizz:harness-activity", function() {
         busy = true;
         window.setTimeout(refresh, 250);
     });

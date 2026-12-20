@@ -110,6 +110,104 @@
     gap: 8px;
 }
 
+/* A tool call waiting for a person (MemorizzDialogs.approval). */
+.mz-dialog--approval {
+    width: min(560px, calc(100vw - 32px));
+    max-width: none;
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    border-top: 3px solid var(--accent-warning);
+}
+
+.mz-dialog--approval:focus {
+    outline: none;
+}
+
+.mz-dialog--approval .mz-dialog-text code {
+    padding: 1px 6px;
+    font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+    font-size: 0.92em;
+    font-weight: 600;
+    background: var(--bg-secondary);
+    border-radius: 5px;
+    overflow-wrap: anywhere;
+}
+
+.mz-approval-arguments {
+    max-height: 220px;
+    margin-bottom: 8px;
+    overflow-y: auto;
+}
+
+.mz-approval-arguments dd {
+    font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+    font-size: 0.8rem;
+}
+
+.mz-approval-arguments dd.mz-approval-quiet {
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: inherit;
+}
+
+.mz-approval-exact {
+    margin: 0 0 14px;
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+.mz-approval-exact summary {
+    cursor: pointer;
+    width: fit-content;
+}
+
+.mz-approval-exact pre {
+    max-height: 200px;
+    margin: 8px 0 6px;
+    padding: 10px 12px;
+    overflow: auto;
+    font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+    font-size: 0.78rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+}
+
+.mz-approval-exact code {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    overflow-wrap: anywhere;
+}
+
+.mz-approval-actions {
+    flex-wrap: wrap;
+}
+
+/* Refusing sits apart from the two ways of allowing. */
+.mz-approval-actions .mz-approval-reject {
+    margin-right: auto;
+}
+
+.mz-approval-note {
+    margin: 12px 0 0;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    line-height: 1.45;
+}
+
+@media (max-width: 520px) {
+    .mz-approval-actions .btn {
+        flex: 1 1 100%;
+    }
+
+    .mz-approval-actions .mz-approval-reject {
+        order: 3;
+        margin-right: 0;
+    }
+}
+
 .mz-notices {
     position: fixed;
     right: 16px;

@@ -559,6 +559,10 @@ def test_bare_agent_new_asks_for_the_model_then_the_prompt(provider, monkeypatch
 
     asked = []
     monkeypatch.setattr(commands, "_model_choices", lambda p: [])
+    # Only the chat's own provider is ready on this machine.
+    monkeypatch.setattr(
+        "memorizz.llms.model_lists.available_providers", lambda: ["ollama"]
+    )
     monkeypatch.setattr(picker, "pick", pick)
     monkeypatch.setattr(builtins, "input", lambda prompt: asked.append(prompt) or "")
     monkeypatch.setattr(

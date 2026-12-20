@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.17.39 — 2026-12-20
+
+### Added
+
+- **The console's sidebar lists the harnesses at work.** Under *Agent
+  harnesses*, up to six rows show the harnesses working now and the newest to
+  answer: a Codex or Claude Code session the plugin recorded, or a run started
+  from the console, the CLI or an agent. Each row names the harness and the
+  folder it works in, then the step it is on (*Running Bash*, *Thinking*,
+  *Needs approval*) or its last reply and its age, as the agents' rows do. A
+  plugin session shows as working from the moment a prompt is sent to it,
+  including a new session whose first turn has not ended yet. The list
+  unfolds by itself when a harness is working, waiting or has a reply to
+  read, and otherwise stays as it was left.
+- **A reply nobody has read is green.** An agent's or a harness's row turns
+  green, with its name in bold, when it has replied and the conversation has
+  not been opened since. Opening the agent's playground, or the harness run,
+  reads it. A folded group, or the sidebar folded to icons, carries a small
+  dot on the group's icon: amber for an approval, green for a reply to read,
+  the accent colour for work under way. Read marks are kept per browser, and
+  replies from before a browser first kept track count as read.
+- **Tool approvals are a dialog in the playground.** A tool call that needs
+  approval used to be a card inside the reply, with a second prompt for the
+  approver's name. It is now a dialog that opens when the turn stops: the
+  tool, why it is asking, each argument on its own line, the exact JSON and
+  digest one click away, and three answers, **Allow once**, **Allow, and
+  don't ask again** and **Don't allow**. Closing it decides nothing; the card
+  left in the conversation reopens it.
+- **"Don't ask again" for a tool.** In the playground's dialog and at the
+  terminal chat's question (`a`), allowing a tool can also cover its later
+  calls by the same agent, until the tab is closed or the chat ends. Each
+  call is still approved and recorded one by one, so the trail of what was
+  allowed is whole; only the question is skipped. **Ask me again for this
+  tool** in the playground and `/approvals auto off` in the chat turn the
+  question back on, and `/approvals auto` lists the tools it covers.
+- **`/models` offers every provider ready on the machine.** The picker used
+  to list only the current provider's models, so switching to a local model
+  or another provider's meant `/provider` first. It now lists the chat's own
+  provider first, then every other provider that has a key set and the chat
+  models installed in Ollama, each row naming its provider. Picking another
+  provider's model switches the provider with it, and
+  `/models <provider>:<model>` does the same by name. `/agent new` offers the
+  same list.
+
+### Changed
+
+- **The terminal's approval question says how to answer.** It read
+  `Allow tool(...)?` and nothing more. Under the call it now lists the keys:
+  `y` yes this once, `a` yes and don't ask again for that tool, `n` no, and
+  that Enter alone means no. An answer that is none of those is asked again
+  instead of being taken as a no. The status line of a paused turn reads
+  "paused: a step needs your approval" in place of `approval_required`.
+
+### Fixed
+
+- **The approval question had lost its `[y/N]`.** The hint was written in
+  square brackets, which the terminal's renderer took for a style tag and
+  dropped, leaving a question with no sign of what to type.
+
 ## 0.17.38 — 2026-12-20
 
 ### Added

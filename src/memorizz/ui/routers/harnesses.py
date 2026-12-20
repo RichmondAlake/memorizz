@@ -370,6 +370,21 @@ async def api_harness_conversation_turn(conversation_id: str, request: Request):
         raise _http_error(exc) from exc
 
 
+@router.get("/api/nav/harness-status")
+async def nav_harness_status():
+    """What the sidebar's harness rows show: a current step or a last reply."""
+    if not _state.get("provider"):
+        return {"harnesses": []}
+    from .. import harness_status
+
+    try:
+        rows = await asyncio.to_thread(harness_status.nav_rows)
+    except Exception as exc:
+        logger.debug("Harness status for the sidebar failed: %s", exc)
+        rows = []
+    return JSONResponse({"harnesses": rows}, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/api/harnesses")
 async def api_harnesses():
     service = _service()

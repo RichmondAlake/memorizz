@@ -104,6 +104,42 @@ def _model_choices(provider: str) -> List[Dict[str, str]]:
     return choices
 
 
+def _provider_models(provider: str, current: bool) -> List[Dict[str, str]]:
+    """One provider's models as picker rows. The provider the chat is on also
+    gets what it lists for this key; the others, the built-in list (no call)."""
+    if provider == "ollama":
+        models = [str(m) for m in ollama_probe.list_models() or []]
+        # An embedding model cannot hold a conversation.
+        chat = [m for m in models if "embed" not in m.lower()]
+        return [{"value": m, "label": m} for m in chat or models]
+    if current:
+        return _model_choices(provider)
+    from ..llms.model_catalog import LLM_MODEL_CATALOG
+
+    return [
+        {
+            "value": m["value"],
+            "label": f"{m.get('label') or m['value']}  ·  {m['value']}"
+            + (f"  ({m['group']})" if m.get("group") else ""),
+        }
+        for m in LLM_MODEL_CATALOG.get(provider, [])
+    ]
+
+
+def _switchable_models(session) -> List[Dict[str, str]]:
+    """Every model the chat can switch to: its own provider's first, then the
+    other providers ready here (a key is set, or Ollama is running)."""
+    from ..llms.model_lists import available_providers
+
+    own = session.provider_name
+    providers = [own] + [name for name in available_providers() if name != own]
+    rows: List[Dict[str, str]] = []
+    for provider in providers:
+        for model in _provider_models(provider, provider == own):
+            rows.append({**model, "provider": provider})
+    return rows
+
+
 def cmd_model(session, args: str):
     console = _con(session)
     name = args.strip()
@@ -111,51 +147,72 @@ def cmd_model(session, args: str):
         console.print(
             f"Model: [cyan]{session.model_name}[/cyan]  (provider: {session.provider_name})"
         )
-        if session.provider_name == "ollama":
-            models = ollama_probe.list_models() or []
-            from . import picker
+        own = session.provider_name
+        rows = _switchable_models(session)
+        providers = list(dict.fromkeys(row["provider"] for row in rows))
+        from . import picker
 
-            if models and picker.picker_available(console):
-                chosen = picker.pick(
-                    list(models),
-                    title="Switch model (installed Ollama models)",
-                    render=lambda m: str(m),
-                    is_current=lambda m: str(m) == session.model_name,
-                    verb="use",
-                )
-                if chosen is None or str(chosen) == session.model_name:
-                    console.print("[dim]No change.[/dim]")
-                    return
-                cmd_model(session, str(chosen))
+        if rows and picker.picker_available(console):
+            several = len(providers) > 1
+            chosen = picker.pick(
+                rows,
+                title=(
+                    "Switch model (" + ", ".join(providers) + ")"
+                    if several or own != "ollama"
+                    else "Switch model (installed Ollama models)"
+                ),
+                render=lambda m: (
+                    f"{m['provider']}  ·  {m['label']}" if several else m["label"]
+                ),
+                search_text=lambda m: f"{m['provider']} {m['label']} {m['value']}",
+                is_current=lambda m: (
+                    m["provider"] == own and m["value"] == session.model_name
+                ),
+                verb="use",
+            )
+            if chosen is None or (
+                chosen["provider"] == own and chosen["value"] == session.model_name
+            ):
+                console.print("[dim]No change.[/dim]")
                 return
-            if models:
+            cmd_model(
+                session,
+                chosen["value"]
+                if chosen["provider"] == own
+                else f"{chosen['provider']}:{chosen['value']}",
+            )
+            return
+        for provider in providers:
+            models = [row["value"] for row in rows if row["provider"] == provider]
+            if provider != own:
+                console.print(
+                    f"Models for {provider} (switch with /models {provider}:<model-name>):"
+                )
+            elif provider == "ollama":
                 console.print("Available Ollama models:")
-                for m in models:
-                    console.print(f"  • {m}")
-        else:
-            choices = _model_choices(session.provider_name)
-            from . import picker
-
-            if choices and picker.picker_available(console):
-                chosen = picker.pick(
-                    choices,
-                    title=f"Switch model ({session.provider_name})",
-                    render=lambda m: m["label"],
-                    search_text=lambda m: f"{m['label']} {m['value']}",
-                    is_current=lambda m: m["value"] == session.model_name,
-                    verb="use",
-                )
-                if chosen is None or chosen["value"] == session.model_name:
-                    console.print("[dim]No change.[/dim]")
-                    return
-                cmd_model(session, chosen["value"])
-                return
-            if choices:
-                console.print(f"Models for {session.provider_name}:")
-                for m in choices:
-                    console.print(f"  • {m['value']}")
-        console.print("Usage: /models <model-name>")
+            else:
+                console.print(f"Models for {provider}:")
+            for model in models:
+                console.print(f"  • {model}")
+        console.print(
+            "Usage: /models <model-name>, or /models <provider>:<model-name> "
+            "for another provider's"
+        )
         return
+    from .memory_upkeep import LLM_PROVIDERS, llm_config_for
+
+    head, _, rest = name.partition(":")
+    if head.lower() in LLM_PROVIDERS and rest.strip():
+        if head.lower() != session.provider_name:
+            # Another provider's model: its own settings and key, as with
+            # /provider, and then the model asked for.
+            new_config = llm_config_for(session, name)
+            _swap_model(session, new_config, carry_key=False)
+            console.print(
+                f"[green]Model →[/green] {rest.strip()}  (provider: {head.lower()})"
+            )
+            return
+        name = rest.strip()
     new_config = dict(session.llm_config)
     new_config["model"] = name
     _swap_model(session, new_config, carry_key=True)
@@ -430,6 +487,32 @@ def cmd_approvals(session, args: str):
         )
         return
 
+    if sub == "auto":
+        # The tools answered "always" at the chat's approval question.
+        from . import inline_approvals
+
+        allowed = inline_approvals.allowed_tools(session)
+        if len(parts) > 1 and parts[1].lower() == "off":
+            allowed.clear()
+            console.print("Every tool call that needs approval asks again.")
+            return
+        mine = sorted(
+            tool
+            for agent_id, tool in allowed
+            if agent_id == str(getattr(agent, "agent_id", None) or "")
+        )
+        if not mine:
+            console.print(
+                "No tool runs without asking. Answer [bold]a[/bold] at an "
+                "approval question to allow that tool for the rest of the chat."
+            )
+            return
+        console.print("Running without asking for the rest of this chat:")
+        for tool in mine:
+            console.print(f"  • {escape(tool)}")
+        console.print("[dim]/approvals auto off asks again.[/dim]")
+        return
+
     if sub == "resume":
         if len(parts) not in {2, 3} or (len(parts) == 3 and parts[2] != "--no-model"):
             console.print("Usage: /approvals resume <proposal-id> [--no-model]")
@@ -472,7 +555,7 @@ def cmd_approvals(session, args: str):
     console.print(
         "Usage: /approvals [pending|approved|rejected|expired|consumed|all] "
         "| approve|reject|cancel <id> <approver-id> [reason] "
-        "| resume <id> [--no-model]"
+        "| resume <id> [--no-model] | auto [off]"
     )
 
 
@@ -927,27 +1010,34 @@ def _ask_new_agent(session) -> Optional[tuple]:
     if not picker.picker_available(console):
         return None, "", ""
     provider = session.provider_name
-    if provider == "ollama":
-        choices = [
-            {"value": str(m), "label": str(m)} for m in ollama_probe.list_models() or []
-        ]
-    else:
-        choices = _model_choices(provider)
+    # Every provider ready here, as /models offers: the chat's own first.
+    choices = _switchable_models(session)
+    providers = list(dict.fromkeys(row["provider"] for row in choices))
     llm_config = None
     if choices:
+        several = len(providers) > 1
         chosen = picker.pick(
             choices,
-            title=f"New agent: choose a model ({provider})",
-            render=lambda m: m["label"],
-            search_text=lambda m: f"{m['label']} {m['value']}",
-            is_current=lambda m: m["value"] == session.model_name,
+            title="New agent: choose a model (" + ", ".join(providers) + ")",
+            render=lambda m: (
+                f"{m['provider']}  ·  {m['label']}" if several else m["label"]
+            ),
+            search_text=lambda m: f"{m['provider']} {m['label']} {m['value']}",
+            is_current=lambda m: (
+                m["provider"] == provider and m["value"] == session.model_name
+            ),
             verb="use",
         )
         if chosen is None:
             return None
         from .memory_upkeep import llm_config_for
 
-        llm_config = llm_config_for(session, chosen["value"])
+        llm_config = llm_config_for(
+            session,
+            chosen["value"]
+            if chosen["provider"] == provider
+            else f"{chosen['provider']}:{chosen['value']}",
+        )
     try:
         prompt = input(
             "Prompt: what this agent should do (Enter for the default): "
@@ -2502,7 +2592,7 @@ COMMANDS: Dict[str, Command] = {
     "approvals": Command(
         cmd_approvals,
         "List, decide, or resume durable tool approvals.",
-        "/approvals [pending|approve|reject|cancel|resume]",
+        "/approvals [pending|approve|reject|cancel|resume|auto]",
     ),
     "code": Command(
         cmd_code, "Toggle coding tools (file edits + commands).", "/code [on|off]"

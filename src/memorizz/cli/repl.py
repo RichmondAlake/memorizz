@@ -258,9 +258,12 @@ def _stream_turn(session, query: str) -> None:
                 elif kind == "run.done":
                     finished = True
                     show_feed(feed.finish(answer))
-                    status = (
-                        provider_error_message(event.get("error_code"))
-                        or event["status"]
+                    status = provider_error_message(event.get("error_code")) or (
+                        # Asked about just below; the raw status word read
+                        # as an error.
+                        "paused: a step needs your approval"
+                        if event["status"] == "approval_required"
+                        else event["status"]
                     )
                 refresh(force=kind in {"answer.done", "run.done"})
         except KeyboardInterrupt:

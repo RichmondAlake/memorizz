@@ -393,14 +393,14 @@ Running `memorizz` with no arguments launches the interactive loop:
 | `/help` | List all commands + the current mode/model. |
 | `/update` | Check PyPI now for a newer release and show the upgrade command for your installer. |
 | `/menu` | Quick actions: the arrow-key shortcuts and the most used commands, plus the current model, memory and harness. |
-| `/models [name]` | Show the current model and pick another, or switch to the one named (keeps the provider). Ollama lists its installed models; OpenAI, Anthropic and the other cloud providers list the same models as the local UI, then any newer ones your key can use. |
+| `/models [name]` | Show the current model and pick another, or switch to the one named. The list covers every provider ready on this machine: the chat's own first, then the others you have a key for and the models installed in Ollama. Picking another provider's model switches the provider with it, as does `/models <provider>:<model>`. Cloud providers list the same models as the local UI; the chat's own provider also lists any newer ones your key can use. |
 | `/provider [name]` | Switch provider: `openai`/`anthropic`/`ollama`/`azure`/`huggingface`/`mlx`/`openrouter`/`liquid`. |
 | `/ollama [list\|pull <tag>\|host <url>]` | List/pull Ollama models or set `OLLAMA_HOST`. |
 | `/web [on\|off\|tavily\|firecrawl\|exa]` | Enable/disable internet search (Tavily/Firecrawl/Exa). |
 | `/code [on\|off]` | Toggle coding tools (file read/write + bounded commands, scoped to cwd). |
 | `/browser [status\|on\|off\|run <task>]` | Inspect/configure Browser Use or run an explicit host browser task. |
 | `/desktop [on\|off\|status\|doctor]` | Computer use: let the agent open apps and links, read windows, click and type on this Mac (alias `/computer-use`). No restart needed. |
-| `/approvals [status/action]` | List, approve, reject, cancel, or resume durable generic tool proposals. A turn that needs approval also asks `Allow …? [y/N]` right away. |
+| `/approvals [status/action]` | List, approve, reject, cancel, or resume durable generic tool proposals. A turn that needs approval also asks `Allow …?` right away: `y` allows it once, `a` allows it and stops asking about that tool for the rest of the chat, `n` or Enter alone declines. `/approvals auto` lists the tools that run without asking; `/approvals auto off` asks again. |
 | `/memory [id\|project [path]]` | Show or switch the active memory id. `project` resolves the folder's project memory, the one the Codex and Claude Code plugins write to. |
 | `/session <run> [N]` | Show one recorded session inside the chat: its header and the last N turns (default 20), with tool activity counted between turns. Takes the short run id from `/sessions`. |
 | `/sessions [codex\|claude-code] [N]` | List the Codex and Claude Code sessions the MemoRizz plugins recorded: when, agent, project memory, turns, folder, opening prompt and run id. |
@@ -600,16 +600,22 @@ else the newest, is picked and announced.
 
 ### Switch models
 
-At the `memorizz>` prompt, `/models` shows the current model and, when using
-Ollama, lists installed models. Pass a name to switch for the current session:
+At the `memorizz>` prompt, `/models` shows the current model and lists the
+models you can switch to: the current provider's first, then those of every
+other provider ready on this machine (a cloud provider whose key is set, and
+the models installed in Ollama). Pick one, or pass a name to switch for the
+current session. A model of another provider is written `provider:model`,
+and switches the provider with it:
 
 ```text
 /models
 /models qwen2.5:7b
+/models anthropic:claude-opus-5-5
+/models ollama:qwen2.5:7b
 ```
 
 Download an Ollama model first with `/ollama pull <tag>` if it is not installed.
-Use `/provider ollama` to select Ollama when switching from another provider.
+A provider without a key is not listed; set its key, or use `/provider <name>`.
 Model switches keep the current conversation and memories. `/model` remains
 available as a compatibility alias; help and Tab completion use `/models`.
 
@@ -798,8 +804,10 @@ agent record.
 /browser off
 ```
 
-A model-requested task stops the turn and asks `Allow browser_control(…)? [y/N]`;
-yes runs it and lets the agent carry on. Ctrl-C leaves it pending for the
+A model-requested task stops the turn and asks `Allow browser_control(…)?`,
+with the keys to answer written under it: `y` runs it once and lets the agent
+carry on, `a` does the same and stops asking about that tool for the rest of
+the chat, `n` or Enter alone declines. Ctrl-C leaves it pending for the
 generic approval lifecycle:
 
 ```text
@@ -858,7 +866,7 @@ The agent reads a window as a numbered outline of its buttons, fields and text,
 then acts by number, and `open_url` opens a link in an app (a Notion page in
 the Notion app). Reading never asks; opening an app or a link, clicking,
 typing, pressing keys and scrolling stop the turn with
-`Allow …? [y/N]`, and yes carries on (connect with
+`Allow …?` (`y` once, `a` for the rest of the chat, `n` no), and yes carries on (connect with
 `memorizz desktop connect --no-approval` to let them run). Actions reach the app in the background, so
 you can keep working in another one. Each run is kept as workflow memory, with
 a screenshot of every step when Screen Recording is allowed. See the

@@ -165,6 +165,8 @@ def _newest_message(agent: Any) -> Dict[str, Any]:
     if newest is None:
         return {"state": IDLE, "text": "", "at": None}
     content = newest["content"]
+    # Who spoke last: the sidebar marks an agent's reply unread, never the
+    # person's own question.
     if content.lower().startswith(_WAITING_PREFIX):
         tool = re.search(r"asked to run (\S+)", content)
         return {
@@ -175,7 +177,12 @@ def _newest_message(agent: Any) -> Dict[str, Any]:
     text = _preview(content)
     if newest["role"] == "user":
         text = "You: " + text
-    return {"state": IDLE, "text": text, "at": newest_at or None}
+    return {
+        "state": IDLE,
+        "text": text,
+        "at": newest_at or None,
+        "role": newest["role"],
+    }
 
 
 def _idle_status(agent_id: str, agent: Any) -> Dict[str, Any]:
