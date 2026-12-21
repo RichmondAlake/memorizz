@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.17.40 — 2026-12-21
+
+### Fixed
+
+- **A greeting to a small local thinking model could fail with "output token
+  limit".** After a run of tool calls in a conversation, a short message such
+  as a greeting could spend a minute and a half and end with
+  `provider_length`, with no reply. Two things caused it, and both are fixed:
+  - *The per-turn context block did not say whose words it held.* The block
+    that MemoRizz puts in front of the user's message (earlier tool results,
+    retrieved memories, the date) was not explained anywhere, so a small model
+    took it for something the user had sent and worked through the list of
+    tool results. The block now opens with one line saying that MemoRizz added
+    it, that the user did not write it and cannot see it, and that the user's
+    message follows. The list is headed "Earlier tool results in this
+    conversation, for reference", to be opened "only when the message below
+    needs it", where it read "Recent tool outputs in this thread ... unpack
+    the full result". This changes the final user message for every model, by
+    about 50 tokens a turn; the cached prefix is untouched.
+  - *Reasoning used up the answer's allowance.* Ollama counts a thinking
+    model's reasoning and its answer against one limit, `num_predict`, so a
+    long deliberation left no room to answer. With `think` on, `num_predict`
+    is now the answer's share and a separate `thinking_tokens` allowance
+    (default 4,096) is added to it. Set `thinking_tokens` in the model's
+    settings to change it; `0` restores one shared limit. Models that do not
+    think are sent the same limit as before.
+- **Running out while reasoning says so.** When a thinking model still
+  reaches the limit before writing anything, the message now reads "The model
+  spent its whole output limit (8,192 tokens) reasoning and wrote no answer",
+  with what to do next, instead of blaming a long answer.
+- **No traceback for a named model stop.** A stream that ends on a condition
+  MemoRizz names and explains (`provider_length`, `empty_response`,
+  `context_window_exceeded`) is no longer logged with a full traceback, which
+  the terminal chat printed above its own one-line explanation.
+
 ## 0.17.39 — 2026-12-20
 
 ### Added

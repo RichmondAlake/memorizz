@@ -77,7 +77,11 @@ See the [streaming contract](guides/streaming.md).
 - `empty_response`: the model returned no answer. Retry or select another model.
 - `provider_length`: increase the provider's output-token limit (`num_predict`
   for Ollama, `max_tokens` or `max_completion_tokens` as supported by the
-  provider), or ask for a shorter answer.
+  provider), or ask for a shorter answer. A local thinking model can also
+  reach the limit before it writes anything; the message then says it "spent
+  its whole output limit reasoning and wrote no answer". Send the message
+  again (the length of the reasoning varies from run to run), raise
+  `thinking_tokens` in the model's settings, or use another model.
 
 These errors do not count as completed answers and are not cached. Streaming
 retains any partial text already displayed. Synchronous `run()` raises

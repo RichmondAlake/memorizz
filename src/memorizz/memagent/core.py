@@ -254,6 +254,16 @@ _OBSERVABILITY_CONTEXT_FIELDS = frozenset(
 # (entities, persona, summaries) or are storage receipts with ids and flags, so
 # the recent tool-output digest leaves them out: on a real workload entity
 # upserts were three quarters of its tokens.
+# First line of the per-turn context block. Nothing else tells the model whose
+# words the block holds, and a small model takes it for something the user
+# sent: asked "hi there" after a run of tool calls, it worked through the list
+# of earlier tool results instead of answering.
+CONTEXT_BLOCK_NOTE = (
+    "MemoRizz added this block for this turn; the user did not write it and "
+    "cannot see it. Use what helps with the user's message, which follows the "
+    "block, and leave the rest."
+)
+
 _MEMORY_BOOKKEEPING_TOOLS = frozenset(
     {
         "entity_memory_lookup",
@@ -2502,6 +2512,8 @@ class MemAgent:
         if volatile_block:
             user_content = (
                 "<memorizz:context>\n"
+                + CONTEXT_BLOCK_NOTE
+                + "\n\n"
                 + volatile_block
                 + "\n</memorizz:context>\n\n"
                 + query
@@ -9350,7 +9362,12 @@ class MemAgent:
             # Include full traceback so we can pinpoint which step in the
             # streaming pipeline failed (LOB-serialization bugs surface here
             # without a locator, which is useless for debugging).
-            logger.exception("MemAgent streaming failed: %s", e)
+            if isinstance(e, ProviderStreamError):
+                # A named condition whose message says what to do: the
+                # traceback adds nothing, and the caller reports it.
+                logger.info("MemAgent streaming stopped: %s", e)
+            else:
+                logger.exception("MemAgent streaming failed: %s", e)
             # M3: structured error event so SSE translators / UIs can render
             # an inline error banner instead of treating the error as text.
             is_provider_error, is_auth_error, provider_status = _provider_error_details(
@@ -9780,10 +9797,12 @@ class MemAgent:
             lines.append(f"• {tlid}  " + "  ".join(bits))
         if not lines:
             return ""
+        # "For reference" and "only when": a small model otherwise reads the
+        # list as work to do and opens the entries one by one.
         return (
-            "Recent tool outputs in this thread (use "
-            "`retrieve_tool_log_entry('<id>')` to unpack the full result):\n"
-            + "\n".join(lines)
+            "Earlier tool results in this conversation, for reference. Open "
+            "one with `retrieve_tool_log_entry('<id>')` only when the message "
+            "below needs it:\n" + "\n".join(lines)
         )
 
     def _is_trace_bundle_message(self, message: Any) -> bool:

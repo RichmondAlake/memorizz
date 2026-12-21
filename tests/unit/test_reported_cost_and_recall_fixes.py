@@ -98,6 +98,17 @@ def test_only_memory_tools_leave_no_digest():
     assert _digest([_log("entity_memory_upsert", 1)]) == ""
 
 
+def test_the_digest_reads_as_reference_and_not_as_work_to_do():
+    # Headed "Recent tool outputs ... unpack the full result", a small model
+    # opened the entries one by one when all it had been sent was a greeting.
+    heading = _digest([_log("search_orders", 1)]).splitlines()[0]
+
+    assert heading.startswith("Earlier tool results in this conversation")
+    assert "for reference" in heading
+    assert "only when the message below needs it" in heading
+    assert "retrieve_tool_log_entry('<id>')" in heading
+
+
 # ---------------------------------------------------------------------------
 # 2. Recalled entities as facts
 # ---------------------------------------------------------------------------

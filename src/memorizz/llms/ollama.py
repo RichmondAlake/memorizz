@@ -23,6 +23,10 @@ DEFAULT_CONTEXT_WINDOW_TOKENS = 8192
 # AUTO_CONTEXT_WINDOW_TOKENS (or the model's length, if shorter). A MemAgent's
 # instructions and tool schemas alone take about 6-7k tokens.
 AUTO_CONTEXT_WINDOW_TOKENS = 16384
+# A thinking model reasons before it answers, and the daemon counts both
+# against num_predict. It gets this much on top, so that the reasoning does not
+# use up the answer's allowance.
+THINKING_ALLOWANCE_TOKENS = 4096
 AUTO_KV_MEMORY_SHARE = 0.25
 _STANDARD_WINDOWS = (262144, 131072, 65536, 32768)
 _MODEL_PROFILES: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -169,7 +173,11 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
     temperature : float, optional
         Sampling temperature.
     num_predict : int, optional
-        Maximum tokens to generate (default 4096).
+        Maximum tokens to generate (default 4096). With ``think`` on, this is
+        the answer's share and ``thinking_tokens`` is added to it.
+    thinking_tokens : int, optional
+        Extra tokens a thinking model may spend reasoning before its answer
+        (default 4096). Only used with ``think`` on.
     top_p : float, optional
         Nucleus-sampling probability mass.
     top_k : int, optional
@@ -211,6 +219,7 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
         timeout: Optional[float] = None,
         think: Optional[bool] = None,
         additional_config: Optional[Dict[str, Any]] = None,
+        thinking_tokens: Optional[int] = None,
         **_ignored: Any,
     ):
         try:
@@ -277,8 +286,15 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
         # arg, so existing UI configs that surface it via additional_config
         # keep working.
         self.think: Optional[bool] = think
+        # Saved with the agent only when it was set.
+        self._configured_thinking_tokens = thinking_tokens
         if additional_config:
             cfg = dict(additional_config)
+            if "thinking_tokens" in cfg:
+                # Ours, not an option the daemon knows.
+                allowance = cfg.pop("thinking_tokens")
+                if self._configured_thinking_tokens is None:
+                    self._configured_thinking_tokens = allowance
             if "think" in cfg:
                 think_override = cfg.pop("think")
                 if think_override is not None:
@@ -291,6 +307,15 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
         # daemon silently truncate prompts using its much smaller default.
         # An explicit context_window_tokens wins over additional_config.
         self._options["num_ctx"] = self.context_window_tokens
+
+        allowance = self._configured_thinking_tokens
+        if allowance is None:
+            allowance = THINKING_ALLOWANCE_TOKENS
+        if isinstance(allowance, bool) or not isinstance(allowance, int):
+            raise ValueError("Ollama thinking_tokens must be a whole number")
+        if allowance < 0:
+            raise ValueError("Ollama thinking_tokens must be zero or more")
+        self.thinking_tokens = allowance
 
         # Reasoning models (qwen3 / deepseek-r1 / qwq / magistral / lfm3 / *thinking*)
         # must run with `think` enabled — otherwise Ollama returns truncated or
@@ -320,7 +345,12 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
         if "messages" in kwargs:
             kwargs["messages"] = self._normalize_messages(kwargs["messages"])
         if self._options:
-            kwargs["options"] = self._options
+            options = dict(self._options)
+            limit = options.get("num_predict")
+            # Zero or less means no limit to the daemon.
+            if self.think and type(limit) is int and limit > 0:
+                options["num_predict"] = limit + self.thinking_tokens
+            kwargs["options"] = options
         if self.think is not None:
             kwargs["think"] = self.think
         return kwargs
@@ -406,6 +436,8 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
             cfg["timeout"] = self._timeout
         if self.think is not None:
             cfg["think"] = self.think
+        if self._configured_thinking_tokens is not None:
+            cfg["thinking_tokens"] = self.thinking_tokens
         return cfg
 
     # ------------------------------------------------------------------
@@ -500,6 +532,7 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
         self._last_usage = None
         self._last_response_metadata = {}
         accumulated_content = ""
+        reasoned = False
         tool_calls_acc: List[Dict[str, Any]] = []
 
         from ..streaming import check_cancelled
@@ -528,6 +561,7 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
                 # Thinking/reasoning traces
                 thinking = getattr(msg, "thinking", None)
                 if thinking:
+                    reasoned = True
                     yield {"type": "reasoning", "content": thinking}
 
                 # Tool calls
@@ -572,8 +606,19 @@ class OllamaLLM(JsonPromptToolMetadataMixin, ResponseMetadataMixin, LLMProvider)
                 "provider_stream_incomplete", self.get_last_response_metadata()
             )
         if self._last_response_metadata.get("finish_reason") == "length":
+            detail = None
+            if reasoned and not accumulated_content.strip() and not tool_calls_acc:
+                # The usual message blames a long answer; none was written.
+                limit = (kwargs.get("options") or {}).get("num_predict")
+                spent = f" ({limit:,} tokens)" if type(limit) is int else ""
+                detail = (
+                    f"The model spent its whole output limit{spent} reasoning "
+                    "and wrote no answer. Send the message again, raise the "
+                    "limit (thinking_tokens in the model's settings) or use "
+                    "another model."
+                )
             raise ProviderStreamError(
-                "provider_length", self.get_last_response_metadata()
+                "provider_length", self.get_last_response_metadata(), detail
             )
         if self._last_usage:
             yield {"type": "usage", "usage": self._last_usage}

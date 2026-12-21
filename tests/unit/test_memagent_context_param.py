@@ -93,7 +93,13 @@ def test_build_prompt_messages_without_request_context_is_unchanged(
     assert messages[-1]["role"] == "user"
     context, query = messages[-1]["content"].split("</memorizz:context>\n\n")
     assert query == "hello"
-    assert context.startswith("<memorizz:context>\nCurrent date and time: ")
+    # The block opens by saying whose words it holds: a small model otherwise
+    # takes it for something the user sent and works through it.
+    assert context.startswith(
+        "<memorizz:context>\nMemoRizz added this block for this turn; the user "
+        "did not write it and cannot see it."
+    )
+    assert "\n\nCurrent date and time: " in context
     assert "REQUEST CONTEXT" not in context
 
 

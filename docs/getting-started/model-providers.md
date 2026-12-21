@@ -90,6 +90,14 @@ limits change independently of Memorizz.
     Only a window you set is saved with the agent; a default is recomputed on
     every load, so changing the model or its settings takes effect.
 
+    A thinking model (`think` on, which is the default for qwen3, deepseek-r1,
+    qwq, magistral, lfm3 and tags with "thinking" in the name) reasons before
+    it answers, and Ollama counts both against one limit. `num_predict`
+    (default 4,096) is the answer's share; `thinking_tokens` (default 4,096)
+    is added to it for the reasoning, so the daemon is sent the sum. Set
+    `thinking_tokens` in `llm_config` to give the reasoning more or less room,
+    or `0` to go back to one shared limit.
+
     In the playground, **Settings → Context window** lists sizes up to what the
     selected model supports (for example 131,072 for `gemma4`). The context
     panel names the model in use and notes when it supports a larger window

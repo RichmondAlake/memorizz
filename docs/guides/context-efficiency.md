@@ -32,7 +32,11 @@ Everything that changes per turn — retrieved memories, entity facts, the
 tool-log digest, the M2 `context={...}` request payload — is rendered into
 the **final user message**, where it can't invalidate the cached prefix.
 The volatile block is never persisted to `conversation_memory`; only the raw
-query is recorded.
+query is recorded. Its first line tells the model that MemoRizz added the
+block, that the user did not write it and cannot see it, and that the user's
+message follows; the list of earlier tool results is headed as reference, to
+be opened only when the message needs it. Without those two cues a small
+model can take the block for a request and work through it.
 
 ### Append-only history with chunked eviction
 

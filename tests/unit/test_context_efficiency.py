@@ -326,7 +326,7 @@ def test_system_prompt_is_byte_stable_across_turns(memagent_with_mocks):
     second = agent._build_system_prompt()
     assert first == second
     # Volatile markers must not appear in the static prompt.
-    assert "Recent tool outputs" not in first
+    assert "Earlier tool results" not in first
     assert "Entity memory facts" not in first
 
 
